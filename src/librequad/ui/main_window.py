@@ -52,6 +52,10 @@ from librequad.core.templates import create_template_catalog
 from librequad.i18n import get_i18n, get_language, set_language, tr
 from librequad.ui.canvas_view import CanvasToolMode, QuadratCanvasView
 from librequad.ui.code_assigner import CodeAssignerPanel
+from librequad.ui.dialogs.lab_dialogs import (
+    InterObserverDialog,
+    TimeSeriesDialog,
+)
 from librequad.ui.dialogs.sampling_dialog import SamplingDialog
 from librequad.ui.image_controls import ImageControlsPanel
 from librequad.ui.loupe_widget import LoupeWidget
@@ -370,6 +374,17 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_geom.addSeparator()
         self._menu_geom.addAction(self._act_del_shape)
 
+        # 2c. Scientific Laboratory Menu (QA/QC & Time-Series)
+        self._menu_lab = menubar.addMenu("")
+        self._act_qaqc = QAction("", self)
+        self._act_qaqc.triggered.connect(self.open_inter_observer_dialog)
+
+        self._act_timeseries = QAction("", self)
+        self._act_timeseries.triggered.connect(self.open_timeseries_dialog)
+
+        self._menu_lab.addAction(self._act_qaqc)
+        self._menu_lab.addAction(self._act_timeseries)
+
         # 3. View Menu
         self._menu_view = menubar.addMenu("")
         self._act_zoom_in = QAction("", self)
@@ -542,6 +557,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_draw_ellipse.setText(tr("menu.draw_ellipse"))
         self._act_draw_line.setText(tr("menu.draw_polyline"))
         self._act_del_shape.setText(tr("menu.delete_shape"))
+
+        self._menu_lab.setTitle(tr("menu.lab"))
+        self._act_qaqc.setText(tr("menu.qaqc_kappa"))
+        self._act_timeseries.setText(tr("menu.timeseries"))
 
         self._menu_view.setTitle(tr("menu.view"))
         self._act_zoom_in.setText(tr("menu.zoom_in"))
@@ -1094,6 +1113,14 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         dlg.exportOdsRequested.connect(lambda: self.prompt_export_ods(launch_calc=True))
         dlg.exportRRequested.connect(self.prompt_export_r_suite)
         dlg.exportFigureRequested.connect(self.prompt_export_figure)
+        exec_qt(dlg)
+
+    def open_inter_observer_dialog(self) -> None:
+        dlg = InterObserverDialog(self._taxonomy, self)
+        exec_qt(dlg)
+
+    def open_timeseries_dialog(self) -> None:
+        dlg = TimeSeriesDialog(self._taxonomy, self)
         exec_qt(dlg)
 
     def save_current_as_fixed_matrix(self, path: str | Path) -> Path:
