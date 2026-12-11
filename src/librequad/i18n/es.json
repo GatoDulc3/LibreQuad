@@ -29,6 +29,8 @@
   "menu.export_ods_open": "Exportar y Abrir en LibreOffice Calc",
   "menu.export_r_vegan": "Exportar matrices para R (vegan / tidyverse CSV)...",
   "menu.export_xlsx": "Exportar libro Excel compatible (.xlsx)...",
+  "menu.stats_preview": "Vista previa estadística y curva de acumulación...",
+  "menu.export_figure": "Exportar lámina anotada con escala y leyenda (PNG/TIFF/PDF)...",
   "menu.quit": "Salir",
   "menu.tools": "Muestreo y Códigos",
   "menu.generate_points": "Generar / Superponer puntos...",
@@ -58,6 +60,8 @@
   "toolbar.export_cpc": "Exportar .cpc",
   "toolbar.export_ods": "Calc (.ods)",
   "toolbar.export_r": "Matrices R",
+  "toolbar.stats_preview": "Estadísticas / Curva",
+  "toolbar.export_figure": "Lámina PNG/PDF",
   "toolbar.sampling": "Generar Puntos",
   "toolbar.taxonomy": "Códigos (.txt)",
   "toolbar.demo": "Demo",
@@ -166,5 +170,6 @@
   "dialog.export_ods_title": "Exportar Reporte a LibreOffice Calc (.ods)",
   "dialog.export_r_title": "Seleccionar Carpeta para Matrices R (vegan / tidyverse)",
   "dialog.export_xlsx_title": "Exportar Libro Compatible (.xlsx)",
+  "dialog.export_figure_title": "Exportar Lámina Fotográfica Anotada (PNG / TIFF / PDF)",
   "cli.info": "LibreQuad v{version} — Núcleo taxonómico (3 dominios) e i18n inicializados."
 }

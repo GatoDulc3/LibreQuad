@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -552,3 +553,129 @@ def analyze_batch(
         subcategory_summaries=sub_summaries,
         shape_summaries=shape_summaries,
     )
+
+
+@dataclass(slots=True)
+class AccumulationCurvePoint:
+    """Single step on a point-level or quadrat-level species/Shannon accumulation curve."""
+
+    effort: int
+    mean_richness: float
+    sd_richness: float
+    mean_shannon_ln: float
+    sd_shannon_ln: float
+
+
+def compute_point_accumulation_curve(
+    annotation: QuadratAnnotation,
+    catalog: TaxonomyCatalog,
+    *,
+    permutations: int = 40,
+    seed: int = 42,
+) -> list[AccumulationCurvePoint]:
+    """Monte Carlo species & Shannon stabilization curve across biotic points (effort 1..N_biotic)."""
+    biotic_codes: list[str] = []
+    for pt in annotation.points:
+        code = pt.code.strip().upper()
+        if not code:
+            continue
+        dom = catalog.domain_of(code)
+        if dom is None or dom == EcologicalDomain.BIOTIC:
+            biotic_codes.append(code)
+
+    n = len(biotic_codes)
+    if n == 0:
+        return []
+
+    perms = max(1, permutations)
+    rng = random.Random(seed)
+    rich_matrix: list[list[float]] = [[] for _ in range(n)]
+    shan_matrix: list[list[float]] = [[] for _ in range(n)]
+
+    for _ in range(perms):
+        shuffled = list(biotic_codes)
+        rng.shuffle(shuffled)
+        running_counts: dict[str, int] = {}
+        for step_idx, sp in enumerate(shuffled):
+            running_counts[sp] = running_counts.get(sp, 0) + 1
+            tot = step_idx + 1
+            rich_matrix[step_idx].append(float(len(running_counts)))
+            h_val = -sum((cnt / tot) * math.log(cnt / tot) for cnt in running_counts.values())
+            shan_matrix[step_idx].append(h_val)
+
+    curve: list[AccumulationCurvePoint] = []
+    for step_idx in range(n):
+        mr, sdr, _ = _mean_sd_se(rich_matrix[step_idx])
+        mh, sdh, _ = _mean_sd_se(shan_matrix[step_idx])
+        curve.append(
+            AccumulationCurvePoint(
+                effort=step_idx + 1,
+                mean_richness=mr,
+                sd_richness=sdr,
+                mean_shannon_ln=mh,
+                sd_shannon_ln=sdh,
+            )
+        )
+    return curve
+
+
+def compute_quadrat_accumulation_curve(
+    annotations: list[QuadratAnnotation],
+    catalog: TaxonomyCatalog,
+    *,
+    permutations: int = 50,
+    seed: int = 42,
+) -> list[AccumulationCurvePoint]:
+    """Monte Carlo across-quadrat species accumulation curve (`vegan::specaccum` random method, k=1..K)."""
+    per_quadrat_biotic: list[dict[str, int]] = []
+    for ann in annotations:
+        counts: dict[str, int] = {}
+        for pt in ann.points:
+            code = pt.code.strip().upper()
+            if not code:
+                continue
+            dom = catalog.domain_of(code)
+            if dom is None or dom == EcologicalDomain.BIOTIC:
+                counts[code] = counts.get(code, 0) + 1
+        per_quadrat_biotic.append(counts)
+
+    k = len(per_quadrat_biotic)
+    if k == 0:
+        return []
+
+    perms = max(1, permutations)
+    rng = random.Random(seed)
+    rich_matrix: list[list[float]] = [[] for _ in range(k)]
+    shan_matrix: list[list[float]] = [[] for _ in range(k)]
+
+    indices = list(range(k))
+    for _ in range(perms):
+        shuffled_idx = list(indices)
+        rng.shuffle(shuffled_idx)
+        pooled: dict[str, int] = {}
+        pooled_tot = 0
+        for step_idx, q_idx in enumerate(shuffled_idx):
+            for sp, cnt in per_quadrat_biotic[q_idx].items():
+                pooled[sp] = pooled.get(sp, 0) + cnt
+                pooled_tot += cnt
+            rich_matrix[step_idx].append(float(len(pooled)))
+            if pooled_tot > 0:
+                h_val = -sum((c / pooled_tot) * math.log(c / pooled_tot) for c in pooled.values())
+            else:
+                h_val = 0.0
+            shan_matrix[step_idx].append(h_val)
+
+    curve: list[AccumulationCurvePoint] = []
+    for step_idx in range(k):
+        mr, sdr, _ = _mean_sd_se(rich_matrix[step_idx])
+        mh, sdh, _ = _mean_sd_se(shan_matrix[step_idx])
+        curve.append(
+            AccumulationCurvePoint(
+                effort=step_idx + 1,
+                mean_richness=mr,
+                sd_richness=sdr,
+                mean_shannon_ln=mh,
+                sd_shannon_ln=sdh,
+            )
+        )
+    return curve

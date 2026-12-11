@@ -9,6 +9,7 @@ import numpy as np
 
 from librequad import __version__
 from librequad.core.cpc_io import write_cpc_file
+from librequad.core.exporters.figure_exporter import export_annotated_figure
 from librequad.core.exporters.ods_exporter import (
     export_batch_to_ods,
     open_in_libreoffice_calc,
@@ -62,6 +63,7 @@ from librequad.ui.qt_compat import (
     exec_qt,
     qenum,
 )
+from librequad.ui.stats_preview import StatsPreviewDialog
 from librequad.ui.taxonomy_editor import TaxonomyEditorDialog
 
 _SUPPORTED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
@@ -273,6 +275,14 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_export_xlsx = QAction("", self)
         self._act_export_xlsx.triggered.connect(self.prompt_export_xlsx)
 
+        self._act_stats_preview = QAction("", self)
+        self._act_stats_preview.setShortcut(QtGui.QKeySequence("Ctrl+I"))
+        self._act_stats_preview.triggered.connect(self.open_stats_preview_dialog)
+
+        self._act_export_fig = QAction("", self)
+        self._act_export_fig.setShortcut(QtGui.QKeySequence("Ctrl+P"))
+        self._act_export_fig.triggered.connect(self.prompt_export_figure)
+
         self._act_quit = QAction("", self)
         self._act_quit.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
         self._act_quit.triggered.connect(self.close)
@@ -288,6 +298,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_file.addAction(self._act_export_ods_open)
         self._menu_file.addAction(self._act_export_r)
         self._menu_file.addAction(self._act_export_xlsx)
+        self._menu_file.addSeparator()
+        self._menu_file.addAction(self._act_stats_preview)
+        self._menu_file.addAction(self._act_export_fig)
         self._menu_file.addSeparator()
         self._menu_file.addAction(self._act_quit)
 
@@ -416,6 +429,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_export_ods.triggered.connect(lambda: self.prompt_export_ods(launch_calc=True))
         self._tb_export_r = QAction("", self)
         self._tb_export_r.triggered.connect(self.prompt_export_r_suite)
+        self._tb_stats = QAction("", self)
+        self._tb_stats.triggered.connect(self.open_stats_preview_dialog)
+        self._tb_fig = QAction("", self)
+        self._tb_fig.triggered.connect(self.prompt_export_figure)
 
         self._tb_sampling = QAction("", self)
         self._tb_sampling.triggered.connect(self.open_sampling_dialog)
@@ -465,6 +482,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             self._tb_export_cpc,
             self._tb_export_ods,
             self._tb_export_r,
+            self._tb_stats,
+            self._tb_fig,
         ):
             tb.addAction(act)
         tb.addSeparator()
@@ -503,6 +522,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_export_ods_open.setText(tr("menu.export_ods_open"))
         self._act_export_r.setText(tr("menu.export_r_vegan"))
         self._act_export_xlsx.setText(tr("menu.export_xlsx"))
+        self._act_stats_preview.setText(tr("menu.stats_preview"))
+        self._act_export_fig.setText(tr("menu.export_figure"))
         self._act_quit.setText(tr("menu.quit"))
 
         self._menu_tools.setTitle(tr("menu.tools"))
@@ -542,6 +563,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_export_cpc.setText(tr("toolbar.export_cpc"))
         self._tb_export_ods.setText(tr("toolbar.export_ods"))
         self._tb_export_r.setText(tr("toolbar.export_r"))
+        self._tb_stats.setText(tr("toolbar.stats_preview"))
+        self._tb_fig.setText(tr("toolbar.export_figure"))
         self._tb_sampling.setText(tr("toolbar.sampling"))
         self._tb_taxonomy.setText(tr("toolbar.taxonomy"))
         self._tb_demo.setText(tr("toolbar.demo"))
@@ -1025,6 +1048,53 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         if chosen:
             target = chosen if chosen.lower().endswith(".xlsx") else f"{chosen}.xlsx"
             self.export_xlsx_to(target, batch_mode=True)
+
+    def export_figure_to(
+        self,
+        path: str | Path,
+        *,
+        include_legend: bool = True,
+        include_scale_bar: bool = True,
+        dpi: float = 300.0,
+    ) -> Path:
+        if self._annotation is None:
+            raise ValueError("No active quadrat loaded to export figure.")
+        out = export_annotated_figure(
+            self._annotation,
+            self._taxonomy,
+            path,
+            source_rgb=self._raw_rgb,
+            include_legend=include_legend,
+            include_scale_bar=include_scale_bar,
+            include_grid=self._canvas.show_grid,
+            dpi=dpi,
+            lang=get_language(),
+        )
+        self._lbl_status_main.setText(tr("status.saved", path=out.name))
+        return out
+
+    def prompt_export_figure(self) -> None:
+        if self._annotation is None:
+            return
+        stem = Path(self._annotation.image_path).stem or "quadrat"
+        chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("dialog.export_figure_title"),
+            str(Path.home() / f"{stem}_lamina.png"),
+            "Publication Figures (*.png *.tif *.tiff *.pdf)",
+        )
+        if chosen:
+            self.export_figure_to(chosen)
+
+    def open_stats_preview_dialog(self) -> None:
+        if self._annotation is None:
+            return
+        batch_anns = self.collect_batch_annotations()
+        dlg = StatsPreviewDialog(self._annotation, batch_anns, self._taxonomy, self)
+        dlg.exportOdsRequested.connect(lambda: self.prompt_export_ods(launch_calc=True))
+        dlg.exportRRequested.connect(self.prompt_export_r_suite)
+        dlg.exportFigureRequested.connect(self.prompt_export_figure)
+        exec_qt(dlg)
 
     def save_current_as_fixed_matrix(self, path: str | Path) -> Path:
         if self._annotation is None or not self._annotation.points:

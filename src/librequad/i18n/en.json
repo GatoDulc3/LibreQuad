@@ -29,6 +29,8 @@
   "menu.export_ods_open": "Export & Open in LibreOffice Calc",
   "menu.export_r_vegan": "Export R Matrices (vegan / tidyverse CSV)...",
   "menu.export_xlsx": "Export Compatible Workbook (.xlsx)...",
+  "menu.stats_preview": "Live Statistics & Accumulation Curve...",
+  "menu.export_figure": "Export Annotated Figure with Scale & Legend (PNG/TIFF/PDF)...",
   "menu.quit": "Quit",
   "menu.tools": "Sampling & Codes",
   "menu.generate_points": "Generate / Overlay Points...",
@@ -58,6 +60,8 @@
   "toolbar.export_cpc": "Export .cpc",
   "toolbar.export_ods": "Calc (.ods)",
   "toolbar.export_r": "R Matrices",
+  "toolbar.stats_preview": "Stats / Curve",
+  "toolbar.export_figure": "Figure PNG/PDF",
   "toolbar.sampling": "Generate Points",
   "toolbar.taxonomy": "Codes (.txt)",
   "toolbar.demo": "Demo",
@@ -166,5 +170,6 @@
   "dialog.export_ods_title": "Export Report to LibreOffice Calc (.ods)",
   "dialog.export_r_title": "Select Folder for R Matrices (vegan / tidyverse)",
   "dialog.export_xlsx_title": "Export Compatible Workbook (.xlsx)",
+  "dialog.export_figure_title": "Export Annotated Publication Figure (PNG / TIFF / PDF)",
   "cli.info": "LibreQuad v{version} — Taxonomic core (3 domains) and i18n initialized."
 }
