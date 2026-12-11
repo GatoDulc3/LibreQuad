@@ -249,6 +249,19 @@ class ActiveBounds:
     grid_rows: int = 1
     grid_cols: int = 1
 
+    @property
+    def width(self) -> float:
+        return max(0.0, self.x_max - self.x_min)
+
+    @property
+    def height(self) -> float:
+        return max(0.0, self.y_max - self.y_min)
+
+    def contains(self, x_px: float, y_px: float, tol: float = 1e-6) -> bool:
+        return (self.x_min - tol) <= x_px <= (self.x_max + tol) and (
+            self.y_min - tol
+        ) <= y_px <= (self.y_max + tol)
+
 
 @dataclass(slots=True)
 class PointAnnotation:
@@ -314,6 +327,30 @@ class QuadratTracking:
     campaign_timepoint: str = ""
 
 
+@dataclass(slots=True)
+class LensCorrectionSettings:
+    """Non-destructive radial/tangential lens distortion parameters (e.g. GoPro/underwater domes)."""
+
+    enabled: bool = False
+    profile_name: str = ""
+    k1: float = 0.0
+    k2: float = 0.0
+    k3: float = 0.0
+    p1: float = 0.0
+    p2: float = 0.0
+
+
+@dataclass(slots=True)
+class PerspectiveCalibration:
+    """4-corner physical frame perspective rectification (homography) settings."""
+
+    enabled: bool = False
+    corners_px: list[tuple[float, float]] = field(default_factory=list)
+    frame_width_cm: float | None = None
+    frame_height_cm: float | None = None
+    homography_3x3: list[list[float]] = field(default_factory=list)
+
+
 @dataclass
 class QuadratAnnotation:
     """Complete annotation record for one photoquadrat."""
@@ -329,5 +366,25 @@ class QuadratAnnotation:
     points: list[PointAnnotation] = field(default_factory=list)
     shapes: list[ShapeAnnotation] = field(default_factory=list)
     visual_filters: VisualFilterSettings = field(default_factory=VisualFilterSettings)
+    lens_correction: LensCorrectionSettings = field(default_factory=LensCorrectionSettings)
+    perspective: PerspectiveCalibration = field(default_factory=PerspectiveCalibration)
     exif: ExifMetadata = field(default_factory=ExifMetadata)
     tracking: QuadratTracking = field(default_factory=QuadratTracking)
+    cpc_header_twips: tuple[float, float] | None = None
+
+    def effective_bounds(self) -> ActiveBounds:
+        if self.active_bounds is not None:
+            return self.active_bounds
+        return ActiveBounds(0.0, 0.0, float(self.image_width_px), float(self.image_height_px))
+
+
+@dataclass
+class ProjectManifest:
+    """Campaign/batch project file (.lqproj) grouping multiple annotated quadrats."""
+
+    name: str
+    taxonomy_path: str = ""
+    quadrat_files: list[str] = field(default_factory=list)
+    observers: list[str] = field(default_factory=list)
+    default_language: str = "es"
+    notes: str = ""
