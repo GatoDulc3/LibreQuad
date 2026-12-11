@@ -3,20 +3,20 @@
 > **Instrucciones para retomar en cualquier sesión nueva:**
 > 1. Lee este archivo (`docs/PROGRESS.md`) para identificar la **Fase Actual**.
 > 2. Lee únicamente la fase correspondiente en [`docs/MASTER_PLAN.md`](MASTER_PLAN.md) (y [`docs/CPC_FORMAT_SPEC.md`](CPC_FORMAT_SPEC.md) si toca archivos `.cpc`/`.txt`).
-> 3. Implementa la fase, ejecuta `.venv/bin/pytest`, actualiza la tabla de abajo y haz un commit en Git.
+> 3. Implementa la fase, ejecuta `.venv/bin/python -m unittest discover -s tests -v` (compatible también con `pytest`), actualiza la tabla de abajo y haz un commit en Git.
 
 ## Estado General
 
 - **Repositorio:** `/home/david_pc/Proyectos/LibreQuad`
-- **Fase Actual Siguiente:** **Fase 1 — Cimientos, Modelos de Datos, i18n y Compatibilidad Taxonómica (`.txt`)**
-- **Última actualización:** 2026-12-11 (Diseño inicial aprobado y documentado)
+- **Fase Actual Siguiente:** **Fase 2 — Motor Bidireccional `.cpc` + Formato Nativo `.lquad.json` y Muestreo de Puntos**
+- **Última actualización:** 2026-12-11 (Fase 1 completada y verificada)
 
 ## Checklist de Fases
 
-| Fase | Nombre | Estado | Tests (`pytest`) | Commit / Notas |
+| Fase | Nombre | Estado | Tests | Commit / Notas |
 | :---: | :--- | :---: | :---: | :--- |
-| **0** | Diseño de arquitectura, especificación `.cpc` y hoja de ruta | `[x] Completada` | N/A | Línea base de documentación en `docs/` |
-| **1** | Cimientos, modelos (3 dominios: Biota/Sustrato/TWS), i18n y códigos `.txt` | `[ ] Pendiente` | Pendiente | Sustratos (duro, blando, arena, mixto...) separados de TWS |
+| **0** | Diseño de arquitectura, especificación `.cpc` y hoja de ruta | `[x] Completada` | N/A | Línea base de documentación en `docs/` (`6143eb8`) |
+| **1** | Cimientos, modelos (3 dominios: Biota/Sustrato/TWS), i18n y códigos `.txt` | `[x] Completada` | `9/9 OK` | `models.py`, `taxonomy_io.py`, `templates.py`, `i18n` (`es`/`en`) |
 | **2** | Motor bidireccional `.cpc` + `.lquad.json` y muestreo reproducible | `[ ] Pendiente` | Pendiente | Conversión `twips <-> px`, rutas Windows, estratificado |
 | **3** | Visor Qt6, lupa dinámica, filtros submarinos y EXIF/GPS | `[ ] Pendiente` | Pendiente | `QGraphicsView`, brillo/contraste/azul-verde no destructivo |
 | **4** | Flujo rápido de anotación por teclado/ratón y editor `.txt` | `[ ] Pendiente` | Pendiente | Buscador difuso, auto-avance con lupa, guardar `.cpc` |
@@ -30,3 +30,4 @@
 ## Registro de Sesiones
 
 - **2026-12-11 (Sesión 0 — Diseño):** Definición completa de requerimientos mediante entrevista (`/grill-me`). Creación del repositorio `/home/david_pc/Proyectos/LibreQuad` bajo GPLv3 con arquitectura desacoplada (`core` + `ui` + `plugins`) en 10 fases tolerantes a límites de tokens.
+- **2026-12-11 (Fase 1):** Configuración de `pyproject.toml` y `.venv` (`--system-site-packages`, con acceso a `numpy 2.3.5`, `Pillow 12.1.1` y `PyQt5` del sistema + `.pth` editable). Implementados `i18n` (`es.json`/`en.json` con observadores), `core/models.py` (3 dominios `BIOTIC`, `SUBSTRATE`, `EXCLUDED` + buscador difuso), `core/taxonomy_io.py` (CPCe 4.1 `.txt` round-trip UTF-8/CP1252 y `.lqcodes.json` nativo) y `core/templates.py` (4 plantillas bilingües con 7 clases de sustrato discriminadas). Suite `unittest` 9/9 en verde.
