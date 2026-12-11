@@ -9,6 +9,14 @@ import numpy as np
 
 from librequad import __version__
 from librequad.core.cpc_io import write_cpc_file
+from librequad.core.exporters.ods_exporter import (
+    export_batch_to_ods,
+    open_in_libreoffice_calc,
+)
+from librequad.core.exporters.r_csv_exporter import (
+    export_batch_to_xlsx,
+    export_r_vegan_suite,
+)
 from librequad.core.geometry import (
     calibrate_pixels_per_cm,
     compute_shape_metrics,
@@ -37,6 +45,7 @@ from librequad.core.sampling import (
     apply_sampling_to_quadrat,
     save_point_matrix,
 )
+from librequad.core.stats import BatchStats, analyze_batch
 from librequad.core.taxonomy_io import load_taxonomy
 from librequad.core.templates import create_template_catalog
 from librequad.i18n import get_i18n, get_language, set_language, tr
@@ -249,6 +258,21 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_export_cpc.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
         self._act_export_cpc.triggered.connect(self.prompt_export_cpc)
 
+        self._act_export_ods = QAction("", self)
+        self._act_export_ods.setShortcut(QtGui.QKeySequence("Ctrl+E"))
+        self._act_export_ods.triggered.connect(lambda: self.prompt_export_ods(launch_calc=False))
+
+        self._act_export_ods_open = QAction("", self)
+        self._act_export_ods_open.setShortcut(QtGui.QKeySequence("Ctrl+Alt+E"))
+        self._act_export_ods_open.triggered.connect(lambda: self.prompt_export_ods(launch_calc=True))
+
+        self._act_export_r = QAction("", self)
+        self._act_export_r.setShortcut(QtGui.QKeySequence("Ctrl+Shift+E"))
+        self._act_export_r.triggered.connect(self.prompt_export_r_suite)
+
+        self._act_export_xlsx = QAction("", self)
+        self._act_export_xlsx.triggered.connect(self.prompt_export_xlsx)
+
         self._act_quit = QAction("", self)
         self._act_quit.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
         self._act_quit.triggered.connect(self.close)
@@ -259,6 +283,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_file.addSeparator()
         self._menu_file.addAction(self._act_save_native)
         self._menu_file.addAction(self._act_export_cpc)
+        self._menu_file.addSeparator()
+        self._menu_file.addAction(self._act_export_ods)
+        self._menu_file.addAction(self._act_export_ods_open)
+        self._menu_file.addAction(self._act_export_r)
+        self._menu_file.addAction(self._act_export_xlsx)
         self._menu_file.addSeparator()
         self._menu_file.addAction(self._act_quit)
 
@@ -383,6 +412,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_save_native.triggered.connect(self.prompt_save_native)
         self._tb_export_cpc = QAction("", self)
         self._tb_export_cpc.triggered.connect(self.prompt_export_cpc)
+        self._tb_export_ods = QAction("", self)
+        self._tb_export_ods.triggered.connect(lambda: self.prompt_export_ods(launch_calc=True))
+        self._tb_export_r = QAction("", self)
+        self._tb_export_r.triggered.connect(self.prompt_export_r_suite)
 
         self._tb_sampling = QAction("", self)
         self._tb_sampling.triggered.connect(self.open_sampling_dialog)
@@ -425,7 +458,14 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._cmb_lang.addItem("EN — English", "en")
         self._cmb_lang.currentIndexChanged.connect(self._on_toolbar_lang_changed)
 
-        for act in (self._tb_open, self._tb_folder, self._tb_save_native, self._tb_export_cpc):
+        for act in (
+            self._tb_open,
+            self._tb_folder,
+            self._tb_save_native,
+            self._tb_export_cpc,
+            self._tb_export_ods,
+            self._tb_export_r,
+        ):
             tb.addAction(act)
         tb.addSeparator()
         for act in (self._tb_sampling, self._tb_taxonomy, self._tb_demo):
@@ -459,6 +499,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_demo.setText(tr("menu.load_demo"))
         self._act_save_native.setText(tr("menu.save_native"))
         self._act_export_cpc.setText(tr("menu.export_cpc"))
+        self._act_export_ods.setText(tr("menu.export_ods"))
+        self._act_export_ods_open.setText(tr("menu.export_ods_open"))
+        self._act_export_r.setText(tr("menu.export_r_vegan"))
+        self._act_export_xlsx.setText(tr("menu.export_xlsx"))
         self._act_quit.setText(tr("menu.quit"))
 
         self._menu_tools.setTitle(tr("menu.tools"))
@@ -496,6 +540,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_folder.setText(tr("toolbar.open_folder"))
         self._tb_save_native.setText(tr("toolbar.save_native"))
         self._tb_export_cpc.setText(tr("toolbar.export_cpc"))
+        self._tb_export_ods.setText(tr("toolbar.export_ods"))
+        self._tb_export_r.setText(tr("toolbar.export_r"))
         self._tb_sampling.setText(tr("toolbar.sampling"))
         self._tb_taxonomy.setText(tr("toolbar.taxonomy"))
         self._tb_demo.setText(tr("toolbar.demo"))
@@ -854,6 +900,131 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         write_cpc_file(self._annotation, out)
         self._lbl_status_main.setText(tr("status.saved", path=out.name))
         return out
+
+    def collect_batch_annotations(self) -> list[QuadratAnnotation]:
+        """Collect all annotated quadrats in the open folder (substituting active in-memory edits), or single active quadrat."""
+        if self._annotation is None:
+            return []
+        if not self._folder_paths:
+            return [self._annotation]
+
+        active_img_stem = Path(self._annotation.image_path).stem.lower()
+        seen_stems: set[str] = set()
+        collected: list[QuadratAnnotation] = []
+
+        for p in self._folder_paths:
+            ann_candidate: Path | None = None
+            if p.suffix.lower() in _SUPPORTED_ANNOTATION_EXTS:
+                ann_candidate = p
+            elif p.suffix.lower() in _SUPPORTED_IMAGE_EXTS:
+                if p.with_suffix(".lquad.json").is_file():
+                    ann_candidate = p.with_suffix(".lquad.json")
+                elif p.with_suffix(".cpc").is_file():
+                    ann_candidate = p.with_suffix(".cpc")
+
+            stem_key = (
+                p.name[: -len(".lquad.json")].lower()
+                if p.name.lower().endswith(".lquad.json")
+                else p.stem.lower()
+            )
+            if stem_key in seen_stems:
+                continue
+
+            if stem_key == active_img_stem:
+                seen_stems.add(stem_key)
+                collected.append(self._annotation)
+                continue
+
+            if ann_candidate is not None and ann_candidate.is_file():
+                try:
+                    loaded = load_quadrat(ann_candidate)
+                    seen_stems.add(stem_key)
+                    collected.append(loaded)
+                except Exception:
+                    continue
+
+        if not collected:
+            collected.append(self._annotation)
+        return collected
+
+    def compute_current_batch_stats(self, *, batch_mode: bool = True) -> BatchStats:
+        anns = (
+            self.collect_batch_annotations()
+            if batch_mode
+            else ([self._annotation] if self._annotation is not None else [])
+        )
+        if not anns:
+            raise ValueError("No quadrat annotations available for statistical export.")
+        return analyze_batch(anns, self._taxonomy)
+
+    def export_calc_ods_to(
+        self,
+        path: str | Path,
+        *,
+        batch_mode: bool = True,
+        launch_calc: bool = False,
+    ) -> Path:
+        batch = self.compute_current_batch_stats(batch_mode=batch_mode)
+        out = export_batch_to_ods(batch, path, lang=get_language())
+        self._lbl_status_main.setText(tr("status.saved", path=out.name))
+        if launch_calc:
+            open_in_libreoffice_calc(out)
+        return out
+
+    def export_r_suite_to(
+        self,
+        folder: str | Path,
+        *,
+        prefix: str = "librequad",
+        batch_mode: bool = True,
+    ) -> dict[str, Path]:
+        batch = self.compute_current_batch_stats(batch_mode=batch_mode)
+        files = export_r_vegan_suite(batch, folder, prefix=prefix)
+        self._lbl_status_main.setText(tr("status.saved", path=str(Path(folder).name)))
+        return files
+
+    def export_xlsx_to(self, path: str | Path, *, batch_mode: bool = True) -> Path:
+        batch = self.compute_current_batch_stats(batch_mode=batch_mode)
+        out = export_batch_to_xlsx(batch, path)
+        self._lbl_status_main.setText(tr("status.saved", path=out.name))
+        return out
+
+    def prompt_export_ods(self, *, launch_calc: bool = False) -> None:
+        if self._annotation is None:
+            return
+        chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("dialog.export_ods_title"),
+            str(Path.home() / "reporte_librequad.ods"),
+            "LibreOffice Calc Spreadsheet (*.ods)",
+        )
+        if chosen:
+            target = chosen if chosen.lower().endswith(".ods") else f"{chosen}.ods"
+            self.export_calc_ods_to(target, batch_mode=True, launch_calc=launch_calc)
+
+    def prompt_export_r_suite(self) -> None:
+        if self._annotation is None:
+            return
+        chosen = QtWidgets.QFileDialog.getExistingDirectory(
+            self,
+            tr("dialog.export_r_title"),
+            str(Path.home()),
+        )
+        if chosen:
+            self.export_r_suite_to(chosen, batch_mode=True)
+
+    def prompt_export_xlsx(self) -> None:
+        if self._annotation is None:
+            return
+        chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("dialog.export_xlsx_title"),
+            str(Path.home() / "reporte_librequad.xlsx"),
+            "OpenXML Spreadsheet (*.xlsx)",
+        )
+        if chosen:
+            target = chosen if chosen.lower().endswith(".xlsx") else f"{chosen}.xlsx"
+            self.export_xlsx_to(target, batch_mode=True)
 
     def save_current_as_fixed_matrix(self, path: str | Path) -> Path:
         if self._annotation is None or not self._annotation.points:
