@@ -62,8 +62,8 @@ class TestI18nAndModels(unittest.TestCase):
         self.assertEqual(sci_results[0].code, "PERU")
 
     def test_cli_entrypoint_runs_cleanly_in_both_languages(self) -> None:
-        self.assertEqual(main(["--lang", "es"]), 0)
-        self.assertEqual(main(["--lang", "en"]), 0)
+        self.assertEqual(main(["--lang", "es", "--info"]), 0)
+        self.assertEqual(main(["--lang", "en", "--info"]), 0)
 
 
 if __name__ == "__main__":

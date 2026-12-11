@@ -8,8 +8,8 @@
 ## Estado General
 
 - **Repositorio:** `/home/david_pc/Proyectos/LibreQuad`
-- **Fase Actual Siguiente:** **Fase 3 — Visor Gráfico Qt, Lupa Dinámica, Filtros Submarinos y EXIF/GPS**
-- **Última actualización:** 2026-12-11 (Fase 2 completada y verificada)
+- **Fase Actual Siguiente:** **Fase 4 — Flujo Ultrarrápido de Anotación de Puntos y Editor Visual de Códigos**
+- **Última actualización:** 2026-12-11 (Fase 3 completada y verificada)
 
 ## Checklist de Fases
 
@@ -17,8 +17,8 @@
 | :---: | :--- | :---: | :---: | :--- |
 | **0** | Diseño de arquitectura, especificación `.cpc` y hoja de ruta | `[x] Completada` | N/A | Línea base de documentación en `docs/` (`6143eb8`) |
 | **1** | Cimientos, modelos (3 dominios: Biota/Sustrato/TWS), i18n y códigos `.txt` | `[x] Completada` | `9/9 OK` | `models.py`, `taxonomy_io.py`, `templates.py`, `i18n` (`23d74f8`) |
-| **2** | Motor bidireccional `.cpc` + `.lquad.json` y muestreo reproducible | `[x] Completada` | `18/18 OK` | `cpc_io.py` (inmune a DPI + rutas Win), `native_io.py`, `sampling.py` |
-| **3** | Visor Qt6, lupa dinámica, filtros submarinos y EXIF/GPS | `[ ] Pendiente` | Pendiente | `QGraphicsView`, brillo/contraste/azul-verde no destructivo |
+| **2** | Motor bidireccional `.cpc` + `.lquad.json` y muestreo reproducible | `[x] Completada` | `18/18 OK` | `cpc_io.py` (inmune a DPI + rutas Win), `native_io.py` (`ea2dd95`) |
+| **3** | Visor Qt, lupa dinámica, filtros submarinos y EXIF/GPS | `[x] Completada` | `23/23 OK` | `canvas_view.py`, `loupe_widget.py`, `image_pipeline.py`, `run_librequad.sh` |
 | **4** | Flujo rápido de anotación por teclado/ratón y editor `.txt` | `[ ] Pendiente` | Pendiente | Buscador difuso, auto-avance con lupa, guardar `.cpc` |
 | **5** | Perspectiva 4 esquinas (homografía), escala y áreas/longitudes | `[ ] Pendiente` | Pendiente | Polígonos, elipses, mano alzada, longitudes en `cm`/`cm²` |
 | **6** | Estadísticas (3 dominios), LibreOffice (`.ods`) y R (`vegan` biota + sustrato) | `[ ] Pendiente` | Pendiente | Sustrato no contamina Shannon/Riqueza; exporta matriz hábitat |
@@ -32,3 +32,4 @@
 - **2026-12-11 (Sesión 0 — Diseño):** Definición completa de requerimientos mediante entrevista (`/grill-me`). Creación del repositorio `/home/david_pc/Proyectos/LibreQuad` bajo GPLv3 con arquitectura desacoplada (`core` + `ui` + `plugins`) en 10 fases tolerantes a límites de tokens.
 - **2026-12-11 (Fase 1):** Configuración de `pyproject.toml` y `.venv` (`--system-site-packages`, con acceso a `numpy 2.3.5`, `Pillow 12.1.1` y `PyQt5` del sistema + `.pth` editable). Implementados `i18n` (`es.json`/`en.json` con observadores), `core/models.py` (3 dominios `BIOTIC`, `SUBSTRATE`, `EXCLUDED` + buscador difuso), `core/taxonomy_io.py` (CPCe 4.1 `.txt` round-trip UTF-8/CP1252 y `.lqcodes.json` nativo) y `core/templates.py` (4 plantillas bilingües con 7 clases de sustrato discriminadas). Suite `unittest` 9/9 en verde.
 - **2026-12-11 (Fase 2):** Implementados `core/sampling.py` (aleatorio simple con distancia mínima, aleatorio estratificado `RxC x N`, grilla uniforme centrada/intersección y matriz fija normalizada `.lqmatrix.json`), `core/cpc_io.py` (parser/exportador `.cpc` bidireccional con auto-calibración `twips <-> px` inmune a 96/120 DPI contra cabecera Pillow, resolución insensible a mayúsculas de rutas Windows en Linux y re-escalado offline) y `core/native_io.py` (`.lquad.json` y `.lqproj` con rutas relativas portables). Suite `unittest` acumulada 18/18 en verde.
+- **2026-12-11 (Fase 3):** Implementados `core/image_pipeline.py` (extracción EXIF/GPS/profundidad y filtros submarinos vectorizados no destructivos: brillo, contraste, gamma, compensación azul/verde, dehaze y nitidez), `ui/qt_compat.py` (`PySide6`/`PyQt6`/`PyQt5`), `ui/canvas_view.py` (`QGraphicsView` con zoom, paneo, borde interactivo, grilla virtual y puntos coloreados por dominio), `ui/loupe_widget.py` (lupa 2x–12x), `ui/image_controls.py`, `ui/main_window.py` (ventana bilingüe ES/EN en vivo + cuadrante submarino Demo) y lanzador `run_librequad.sh`. Suite `unittest` acumulada 23/23 en verde (incluyendo tests GUI headless).

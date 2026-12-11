@@ -1,4 +1,4 @@
-"""Entry point for LibreQuad."""
+"""Entry point for LibreQuad (Desktop Qt GUI + CLI info mode)."""
 
 from __future__ import annotations
 
@@ -11,13 +11,27 @@ from librequad.i18n import set_language, tr
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="librequad", description="LibreQuad benthic photoquadrat software")
+    parser.add_argument("path", nargs="?", default=None, help="Optional photoquadrat image, .cpc, .lquad.json, or folder")
     parser.add_argument("--version", action="version", version=f"LibreQuad {__version__}")
     parser.add_argument("--lang", choices=("es", "en"), default="es", help="UI language (es / en)")
+    parser.add_argument("--info", action="store_true", help="Print core initialization status and exit without GUI")
     args = parser.parse_args(argv)
 
     set_language(args.lang)
-    print(tr("cli.info", version=__version__))
-    return 0
+    if args.info:
+        print(tr("cli.info", version=__version__))
+        return 0
+
+    from librequad.ui.main_window import LibreQuadMainWindow
+    from librequad.ui.qt_compat import QtWidgets, exec_qt
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName("LibreQuad")
+    app.setApplicationVersion(__version__)
+
+    win = LibreQuadMainWindow(initial_path=args.path)
+    win.show()
+    return exec_qt(app)
 
 
 if __name__ == "__main__":
