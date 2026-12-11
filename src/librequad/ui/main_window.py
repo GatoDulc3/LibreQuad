@@ -9,6 +9,12 @@ import numpy as np
 
 from librequad import __version__
 from librequad.core.cpc_io import write_cpc_file
+from librequad.core.geometry import (
+    calibrate_pixels_per_cm,
+    compute_shape_metrics,
+    recompute_all_shape_metrics,
+    rectify_quadrat_perspective,
+)
 from librequad.core.image_pipeline import (
     apply_visual_filters,
     extract_exif_metadata,
@@ -17,8 +23,11 @@ from librequad.core.image_pipeline import (
 from librequad.core.models import (
     ActiveBounds,
     ExifMetadata,
+    PerspectiveCalibration,
     QuadratAnnotation,
     SamplingMethod,
+    ShapeAnnotation,
+    ShapeType,
     TaxonomyCatalog,
     VisualFilterSettings,
 )
@@ -31,7 +40,7 @@ from librequad.core.sampling import (
 from librequad.core.taxonomy_io import load_taxonomy
 from librequad.core.templates import create_template_catalog
 from librequad.i18n import get_i18n, get_language, set_language, tr
-from librequad.ui.canvas_view import QuadratCanvasView
+from librequad.ui.canvas_view import CanvasToolMode, QuadratCanvasView
 from librequad.ui.code_assigner import CodeAssignerPanel
 from librequad.ui.dialogs.sampling_dialog import SamplingDialog
 from librequad.ui.image_controls import ImageControlsPanel
@@ -125,6 +134,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self.resize(1480, 900)
 
         self._raw_rgb: np.ndarray | None = None
+        self._unwarped_raw_rgb: np.ndarray | None = None
         self._filtered_rgb: np.ndarray | None = None
         self._annotation: QuadratAnnotation | None = None
         self._current_save_path: Path | None = None
@@ -158,7 +168,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._canvas.set_taxonomy(self._taxonomy)
         self._canvas.cursorMoved.connect(self._on_canvas_cursor_moved)
         self._canvas.pointSelected.connect(self._on_point_selected)
+        self._canvas.shapeSelected.connect(self._on_shape_selected)
         self._canvas.activeBoundsDrawn.connect(self._on_active_bounds_drawn)
+        self._canvas.scaleLineMeasured.connect(self._on_scale_line_measured)
+        self._canvas.perspectiveCornersPicked.connect(self._on_perspective_corners_picked)
+        self._canvas.shapeCreated.connect(self._on_shape_created_on_canvas)
         self.setCentralWidget(self._canvas)
 
         # Left Top Dock: Folder / Batch explorer
@@ -276,6 +290,44 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_tools.addSeparator()
         self._menu_tools.addAction(self._act_undo)
 
+        # 2b. Geometry & Planar Areas / Lengths Menu
+        self._menu_geom = menubar.addMenu("")
+        self._act_calib_scale = QAction("", self)
+        self._act_calib_scale.triggered.connect(self.start_scale_calibration_tool)
+
+        self._act_persp_4pt = QAction("", self)
+        self._act_persp_4pt.triggered.connect(self.start_perspective_4corner_tool)
+
+        self._act_restore_geom = QAction("", self)
+        self._act_restore_geom.triggered.connect(self.restore_unrectified_geometry)
+
+        self._act_draw_poly = QAction("", self)
+        self._act_draw_poly.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_POLYGON))
+
+        self._act_draw_free = QAction("", self)
+        self._act_draw_free.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_FREEHAND))
+
+        self._act_draw_ellipse = QAction("", self)
+        self._act_draw_ellipse.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_ELLIPSE))
+
+        self._act_draw_line = QAction("", self)
+        self._act_draw_line.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_POLYLINE))
+
+        self._act_del_shape = QAction("", self)
+        self._act_del_shape.setShortcut(QtGui.QKeySequence("Delete"))
+        self._act_del_shape.triggered.connect(self.delete_selected_shape)
+
+        self._menu_geom.addAction(self._act_calib_scale)
+        self._menu_geom.addAction(self._act_persp_4pt)
+        self._menu_geom.addAction(self._act_restore_geom)
+        self._menu_geom.addSeparator()
+        self._menu_geom.addAction(self._act_draw_poly)
+        self._menu_geom.addAction(self._act_draw_free)
+        self._menu_geom.addAction(self._act_draw_ellipse)
+        self._menu_geom.addAction(self._act_draw_line)
+        self._menu_geom.addSeparator()
+        self._menu_geom.addAction(self._act_del_shape)
+
         # 3. View Menu
         self._menu_view = menubar.addMenu("")
         self._act_zoom_in = QAction("", self)
@@ -347,6 +399,19 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_draw_bounds.setCheckable(True)
         self._tb_draw_bounds.toggled.connect(self._on_draw_bounds_toggled)
 
+        self._tb_scale = QAction("", self)
+        self._tb_scale.triggered.connect(self.start_scale_calibration_tool)
+        self._tb_persp = QAction("", self)
+        self._tb_persp.triggered.connect(self.start_perspective_4corner_tool)
+        self._tb_poly = QAction("", self)
+        self._tb_poly.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_POLYGON))
+        self._tb_free = QAction("", self)
+        self._tb_free.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_FREEHAND))
+        self._tb_ellipse = QAction("", self)
+        self._tb_ellipse.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_ELLIPSE))
+        self._tb_line = QAction("", self)
+        self._tb_line.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_POLYLINE))
+
         self._tb_prev_pt = QAction("", self)
         self._tb_prev_pt.setShortcut(QtGui.QKeySequence("PgUp"))
         self._tb_prev_pt.triggered.connect(self.select_previous_point)
@@ -367,6 +432,16 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             tb.addAction(act)
         tb.addSeparator()
         for act in (self._tb_fit, self._tb_100, self._tb_draw_bounds):
+            tb.addAction(act)
+        tb.addSeparator()
+        for act in (
+            self._tb_scale,
+            self._tb_persp,
+            self._tb_poly,
+            self._tb_free,
+            self._tb_ellipse,
+            self._tb_line,
+        ):
             tb.addAction(act)
         tb.addSeparator()
         tb.addAction(self._tb_prev_pt)
@@ -393,6 +468,16 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_load_tax.setText(tr("menu.load_taxonomy"))
         self._act_undo.setText(tr("menu.undo_assign"))
 
+        self._menu_geom.setTitle(tr("menu.geometry"))
+        self._act_calib_scale.setText(tr("menu.calibrate_scale"))
+        self._act_persp_4pt.setText(tr("menu.perspective_4pt"))
+        self._act_restore_geom.setText(tr("menu.restore_geom"))
+        self._act_draw_poly.setText(tr("menu.draw_polygon"))
+        self._act_draw_free.setText(tr("menu.draw_freehand"))
+        self._act_draw_ellipse.setText(tr("menu.draw_ellipse"))
+        self._act_draw_line.setText(tr("menu.draw_polyline"))
+        self._act_del_shape.setText(tr("menu.delete_shape"))
+
         self._menu_view.setTitle(tr("menu.view"))
         self._act_zoom_in.setText(tr("menu.zoom_in"))
         self._act_zoom_out.setText(tr("menu.zoom_out"))
@@ -417,6 +502,12 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_fit.setText(tr("toolbar.fit"))
         self._tb_100.setText(tr("toolbar.zoom_100"))
         self._tb_draw_bounds.setText(tr("toolbar.draw_bounds"))
+        self._tb_scale.setText(tr("toolbar.scale"))
+        self._tb_persp.setText(tr("toolbar.perspective"))
+        self._tb_poly.setText(tr("toolbar.polygon"))
+        self._tb_free.setText(tr("toolbar.freehand"))
+        self._tb_ellipse.setText(tr("toolbar.ellipse"))
+        self._tb_line.setText(tr("toolbar.polyline"))
         self._tb_prev_pt.setText(tr("toolbar.prev_point"))
         self._tb_next_pt.setText(tr("toolbar.next_point"))
 
@@ -465,11 +556,30 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             self._assigner.sync_active_point(pt)
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
+        key_enter = qenum(QtCore.Qt, "Key", "Key_Return")
+        key_kp_enter = qenum(QtCore.Qt, "Key", "Key_Enter")
+        key_esc = qenum(QtCore.Qt, "Key", "Key_Escape")
+
+        if event.key() in (key_enter, key_kp_enter) and self._canvas.tool_mode in (
+            CanvasToolMode.DRAW_POLYGON,
+            CanvasToolMode.DRAW_POLYLINE,
+        ):
+            self._canvas.finish_active_drawing()
+            event.accept()
+            return
+
+        if event.key() == key_esc and self._canvas.tool_mode != CanvasToolMode.PAN_SELECT:
+            self._canvas.set_tool_mode(CanvasToolMode.PAN_SELECT)
+            event.accept()
+            return
+
         # Support single-key subcategory hotkeys when focus is not inside a text input
         focused = QtWidgets.QApplication.focusWidget()
         if not isinstance(focused, (QtWidgets.QLineEdit, QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
             key_txt = event.text().strip()
-            if len(key_txt) == 1 and self._annotation is not None and self._annotation.points:
+            if len(key_txt) == 1 and self._annotation is not None and (
+                self._annotation.points or self._annotation.shapes
+            ):
                 for sub in self._taxonomy.subcategories:
                     if sub.hotkey and sub.hotkey.lower() == key_txt.lower():
                         self.assign_code_to_active_point(sub.code)
@@ -482,7 +592,26 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         super().keyPressEvent(event)
 
     def assign_code_to_active_point(self, code: str) -> None:
-        if self._annotation is None or not self._annotation.points:
+        """Assign taxon/substrate/TWS code to active shape (if a shape is selected) or active point."""
+        if self._annotation is None:
+            return
+
+        s_idx = self._canvas.active_shape_index
+        if 0 <= s_idx < len(self._annotation.shapes):
+            shp = self._annotation.shapes[s_idx]
+            shp.code = code.strip()
+            compute_shape_metrics(shp, self._annotation.pixels_per_cm)
+            self._canvas.set_annotations(
+                self._annotation.active_bounds,
+                self._annotation.points,
+                active_point_idx=-1,
+                shapes=self._annotation.shapes,
+                active_shape_idx=s_idx,
+            )
+            self._refresh_metadata_and_status()
+            return
+
+        if not self._annotation.points:
             return
         idx = self._canvas.active_point_index
         if not (0 <= idx < len(self._annotation.points)):
@@ -498,7 +627,6 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
         target_idx = idx
         if pt.code and self._assigner.auto_advance and len(self._annotation.points) > 1:
-            # Prefer next unassigned point; otherwise step sequentially
             total = len(self._annotation.points)
             next_unassigned = -1
             for step in range(1, total):
@@ -508,7 +636,12 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
                     break
             target_idx = next_unassigned if next_unassigned >= 0 else ((idx + 1) % total)
 
-        self._canvas.set_annotations(self._annotation.active_bounds, self._annotation.points, target_idx)
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            target_idx,
+            shapes=self._annotation.shapes,
+        )
         if target_idx != idx and self._assigner.center_on_advance:
             self._canvas.set_active_point_index(target_idx, center_on_point=True)
 
@@ -517,11 +650,179 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._lbl_status_main.setText(tr("status.assigned", label=pt.label, code=pt.code or "—", name=sub_name))
 
     def set_notes_for_active_point(self, notes: list[str]) -> None:
-        if self._annotation is None or not self._annotation.points:
+        if self._annotation is None:
+            return
+        s_idx = self._canvas.active_shape_index
+        if 0 <= s_idx < len(self._annotation.shapes):
+            self._annotation.shapes[s_idx].notes = list(notes)
+            return
+        if not self._annotation.points:
             return
         idx = self._canvas.active_point_index
         if 0 <= idx < len(self._annotation.points):
             self._annotation.points[idx].notes = list(notes)
+
+    def start_scale_calibration_tool(self) -> None:
+        self._canvas.set_tool_mode(CanvasToolMode.CALIBRATE_SCALE)
+        self._lbl_status_main.setText(tr("geom.scale_hint"))
+
+    def apply_scale_calibration(
+        self,
+        p1_px: tuple[float, float],
+        p2_px: tuple[float, float],
+        known_length_cm: float,
+    ) -> float:
+        if self._annotation is None:
+            raise ValueError("No active quadrat loaded.")
+        ppcm = calibrate_pixels_per_cm(p1_px, p2_px, known_length_cm)
+        self._annotation.pixels_per_cm = ppcm
+        recompute_all_shape_metrics(self._annotation)
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            self._canvas.active_point_index,
+            shapes=self._annotation.shapes,
+            active_shape_idx=self._canvas.active_shape_index,
+        )
+        self._refresh_metadata_and_status()
+        self._lbl_status_main.setText(tr("geom.scale_applied", ppcm=f"{ppcm:.2f}"))
+        return ppcm
+
+    def start_perspective_4corner_tool(self) -> None:
+        self._canvas.set_tool_mode(CanvasToolMode.PICK_4_CORNERS)
+        self._lbl_status_main.setText(tr("geom.persp_hint"))
+
+    def apply_perspective_rectification(
+        self,
+        corners_px: list[tuple[float, float]],
+        frame_width_cm: float,
+        frame_height_cm: float,
+    ) -> float:
+        if self._raw_rgb is None or self._annotation is None:
+            raise ValueError("No active quadrat image loaded.")
+        base_img = self._unwarped_raw_rgb if self._unwarped_raw_rgb is not None else self._raw_rgb
+        if self._unwarped_raw_rgb is None:
+            self._unwarped_raw_rgb = self._raw_rgb.copy()
+
+        warped_rgb, exact_ppcm, h_mat, ordered = rectify_quadrat_perspective(
+            base_img,
+            corners_px,
+            frame_width_cm=frame_width_cm,
+            frame_height_cm=frame_height_cm,
+        )
+        out_h, out_w = warped_rgb.shape[:2]
+        old_bounds = self._annotation.effective_bounds()
+
+        self._raw_rgb = warped_rgb
+        self._annotation.image_width_px = out_w
+        self._annotation.image_height_px = out_h
+        self._annotation.pixels_per_cm = exact_ppcm
+        self._annotation.perspective = PerspectiveCalibration(
+            enabled=True,
+            corners_px=ordered,
+            frame_width_cm=frame_width_cm,
+            frame_height_cm=frame_height_cm,
+            homography_3x3=h_mat,
+        )
+        self._annotation.active_bounds = ActiveBounds(
+            0.0, 0.0, float(out_w), float(out_h), grid_rows=old_bounds.grid_rows, grid_cols=old_bounds.grid_cols
+        )
+        recompute_all_shape_metrics(self._annotation)
+
+        self._filtered_rgb = apply_visual_filters(self._raw_rgb, self._annotation.visual_filters)
+        self._canvas.set_image_rgb(self._filtered_rgb, reset_view=True)
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            self._canvas.active_point_index,
+            shapes=self._annotation.shapes,
+        )
+        self._loupe.set_image_rgb(self._filtered_rgb)
+        self._refresh_metadata_and_status()
+        self._lbl_status_main.setText(
+            tr("geom.persp_applied", w=out_w, h=out_h, ppcm=f"{exact_ppcm:.2f}")
+        )
+        return exact_ppcm
+
+    def restore_unrectified_geometry(self) -> bool:
+        if self._unwarped_raw_rgb is None or self._annotation is None:
+            return False
+        self._raw_rgb = self._unwarped_raw_rgb
+        self._unwarped_raw_rgb = None
+        h, w = self._raw_rgb.shape[:2]
+        self._annotation.image_width_px = w
+        self._annotation.image_height_px = h
+        self._annotation.perspective.enabled = False
+        old_b = self._annotation.effective_bounds()
+        self._annotation.active_bounds = ActiveBounds(
+            w * 0.05, h * 0.05, w * 0.95, h * 0.95, old_b.grid_rows, old_b.grid_cols
+        )
+        self._filtered_rgb = apply_visual_filters(self._raw_rgb, self._annotation.visual_filters)
+        self._canvas.set_image_rgb(self._filtered_rgb, reset_view=True)
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            self._canvas.active_point_index,
+            shapes=self._annotation.shapes,
+        )
+        self._loupe.set_image_rgb(self._filtered_rgb)
+        self._refresh_metadata_and_status()
+        return True
+
+    def add_shape_annotation(
+        self,
+        shape_type: ShapeType,
+        vertices_px: list[tuple[float, float]],
+        code: str = "",
+    ) -> ShapeAnnotation:
+        if self._annotation is None:
+            raise ValueError("No active quadrat loaded.")
+        next_id = max((s.id for s in self._annotation.shapes), default=0) + 1
+        shp = ShapeAnnotation(
+            id=next_id,
+            shape_type=shape_type,
+            vertices_px=list(vertices_px),
+            code=code.strip(),
+        )
+        compute_shape_metrics(shp, self._annotation.pixels_per_cm)
+        self._annotation.shapes.append(shp)
+        new_idx = len(self._annotation.shapes) - 1
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            active_point_idx=-1,
+            shapes=self._annotation.shapes,
+            active_shape_idx=new_idx,
+        )
+        self._on_shape_selected(new_idx)
+        self._refresh_metadata_and_status()
+        return shp
+
+    def delete_selected_shape(self) -> bool:
+        if self._annotation is None:
+            return False
+        s_idx = self._canvas.active_shape_index
+        if not (0 <= s_idx < len(self._annotation.shapes)):
+            return False
+        self._annotation.shapes.pop(s_idx)
+        pt_idx = 0 if self._annotation.points else -1
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            active_point_idx=pt_idx,
+            shapes=self._annotation.shapes,
+            active_shape_idx=-1,
+        )
+        self._on_point_selected(pt_idx)
+        self._refresh_metadata_and_status()
+        return True
+
+    def _activate_shape_tool(self, mode: CanvasToolMode) -> None:
+        self._canvas.set_tool_mode(mode)
+        if mode in (CanvasToolMode.DRAW_POLYGON, CanvasToolMode.DRAW_POLYLINE):
+            self._lbl_status_main.setText(tr("geom.poly_hint"))
+        else:
+            self._lbl_status_main.setText(tr("geom.drag_shape_hint"))
 
     def undo_last_assignment(self) -> bool:
         if not self._undo_stack or self._annotation is None:
@@ -762,7 +1063,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
     def _set_loaded_quadrat(self, raw_rgb: np.ndarray, ann: QuadratAnnotation) -> None:
         self._raw_rgb = raw_rgb
+        self._unwarped_raw_rgb = None
         self._annotation = ann
+        recompute_all_shape_metrics(ann)
         self._undo_stack.clear()
         self._controls.set_filter_settings(ann.visual_filters)
         self._controls.set_bounds_state(ann.active_bounds)
@@ -774,7 +1077,12 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         first_idx = -1
         if ann.points:
             first_idx = next((i for i, p in enumerate(ann.points) if not p.code), 0)
-        self._canvas.set_annotations(ann.active_bounds, ann.points, active_point_idx=first_idx)
+        self._canvas.set_annotations(
+            ann.active_bounds,
+            ann.points,
+            active_point_idx=first_idx,
+            shapes=ann.shapes,
+        )
 
         self._loupe.set_image_rgb(self._filtered_rgb)
         active_pt = ann.points[first_idx] if first_idx >= 0 else None
@@ -797,6 +1105,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             ann.exif,
             assigned_points=assigned,
             total_points=len(ann.points),
+            pixels_per_cm=ann.pixels_per_cm,
+            total_shapes=len(ann.shapes),
         )
         self._assigner.update_progress(ann.points)
         name = Path(ann.image_path).name
@@ -857,6 +1167,79 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         pt = self._annotation.points[point_idx]
         self._loupe.set_active_point(pt)
         self._assigner.sync_active_point(pt)
+
+    def _on_shape_selected(self, shape_idx: int) -> None:
+        if self._annotation is None or not (0 <= shape_idx < len(self._annotation.shapes)):
+            return
+        shp = self._annotation.shapes[shape_idx]
+        if shp.vertices_px:
+            cx = sum(v[0] for v in shp.vertices_px) / len(shp.vertices_px)
+            cy = sum(v[1] for v in shp.vertices_px) / len(shp.vertices_px)
+            self._loupe.update_cursor_position(cx, cy)
+
+    def _on_scale_line_measured(
+        self,
+        p1_px: tuple[float, float],
+        p2_px: tuple[float, float],
+    ) -> None:
+        val, ok = QtWidgets.QInputDialog.getDouble(
+            self,
+            tr("geom.scale_dlg_title"),
+            tr("geom.scale_dlg_prompt"),
+            25.0,
+            0.1,
+            10000.0,
+            2,
+        )
+        if ok and val > 0.0:
+            self.apply_scale_calibration(p1_px, p2_px, val)
+
+    def _on_perspective_corners_picked(
+        self,
+        corners_px: list[tuple[float, float]],
+    ) -> None:
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(tr("geom.persp_dlg_title"))
+        lay = QtWidgets.QFormLayout(dlg)
+        spn_w = QtWidgets.QDoubleSpinBox()
+        spn_w.setRange(1.0, 5000.0)
+        spn_w.setDecimals(1)
+        spn_w.setValue(50.0)
+        spn_w.setSuffix(" cm")
+
+        spn_h = QtWidgets.QDoubleSpinBox()
+        spn_h.setRange(1.0, 5000.0)
+        spn_h.setDecimals(1)
+        spn_h.setValue(50.0)
+        spn_h.setSuffix(" cm")
+
+        lay.addRow(tr("geom.persp_width"), spn_w)
+        lay.addRow(tr("geom.persp_height"), spn_h)
+
+        btns = QtWidgets.QHBoxLayout()
+        btn_cancel = QtWidgets.QPushButton(tr("sampling_dlg.cancel"))
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_ok = QtWidgets.QPushButton("OK")
+        btn_ok.setDefault(True)
+        btn_ok.clicked.connect(dlg.accept)
+        btns.addStretch(1)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_ok)
+        lay.addRow(btns)
+
+        if exec_qt(dlg) == int(qenum(QtWidgets.QDialog, "DialogCode", "Accepted")):
+            self.apply_perspective_rectification(
+                corners_px,
+                frame_width_cm=float(spn_w.value()),
+                frame_height_cm=float(spn_h.value()),
+            )
+
+    def _on_shape_created_on_canvas(
+        self,
+        shape_type: ShapeType,
+        vertices_px: list[tuple[float, float]],
+    ) -> None:
+        self.add_shape_annotation(shape_type, vertices_px)
 
     def _on_canvas_cursor_moved(self, x_px: float, y_px: float, zoom_pct: float) -> None:
         self._lbl_status_coords.setText(

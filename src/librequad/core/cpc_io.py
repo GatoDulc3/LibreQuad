@@ -7,6 +7,7 @@ import io
 import re
 from pathlib import Path
 
+from librequad.core.geometry import recompute_all_shape_metrics
 from librequad.core.models import (
     ActiveBounds,
     PointAnnotation,
@@ -292,7 +293,7 @@ def parse_cpc_text(
     final_img_str = str(resolved_img) if resolved_img is not None else raw_image_path
     final_code_str = str(resolved_code) if resolved_code is not None else raw_code_path
 
-    return QuadratAnnotation(
+    ann = QuadratAnnotation(
         image_path=final_img_str,
         image_width_px=width_px,
         image_height_px=height_px,
@@ -304,6 +305,8 @@ def parse_cpc_text(
         shapes=shapes,
         cpc_header_twips=(w_twips, h_twips),
     )
+    recompute_all_shape_metrics(ann)
+    return ann
 
 
 def rebind_cpc_image_dimensions(
@@ -343,6 +346,7 @@ def rebind_cpc_image_dimensions(
 
     annotation.image_width_px = actual_width_px
     annotation.image_height_px = actual_height_px
+    recompute_all_shape_metrics(annotation)
     return annotation
 
 

@@ -128,6 +128,8 @@ class ImageControlsPanel(QtWidgets.QWidget):
         self._val_depth = QtWidgets.QLabel("—")
         self._lbl_k_pts = QtWidgets.QLabel()
         self._val_pts = QtWidgets.QLabel("—")
+        self._lbl_k_scale = QtWidgets.QLabel()
+        self._val_scale = QtWidgets.QLabel("—")
 
         e_form.addRow(self._lbl_k_dim, self._val_dim)
         e_form.addRow(self._lbl_k_cam, self._val_cam)
@@ -135,6 +137,7 @@ class ImageControlsPanel(QtWidgets.QWidget):
         e_form.addRow(self._lbl_k_gps, self._val_gps)
         e_form.addRow(self._lbl_k_depth, self._val_depth)
         e_form.addRow(self._lbl_k_pts, self._val_pts)
+        e_form.addRow(self._lbl_k_scale, self._val_scale)
         root.addWidget(self._grp_exif)
 
         root.addStretch(1)
@@ -163,6 +166,7 @@ class ImageControlsPanel(QtWidgets.QWidget):
         self._lbl_k_gps.setText(tr("exif.gps"))
         self._lbl_k_depth.setText(tr("exif.depth"))
         self._lbl_k_pts.setText(tr("exif.points"))
+        self._lbl_k_scale.setText(tr("exif.scale"))
 
     def current_filter_settings(self) -> VisualFilterSettings:
         return VisualFilterSettings(
@@ -208,6 +212,8 @@ class ImageControlsPanel(QtWidgets.QWidget):
         exif: ExifMetadata,
         assigned_points: int,
         total_points: int,
+        pixels_per_cm: float | None = None,
+        total_shapes: int = 0,
     ) -> None:
         na = tr("exif.na")
         self._val_dim.setText(f"{width_px} × {height_px} px" if width_px > 0 else na)
@@ -219,6 +225,8 @@ class ImageControlsPanel(QtWidgets.QWidget):
             self._val_gps.setText(na)
         self._val_depth.setText(f"{exif.depth_m:.1f} m" if exif.depth_m is not None else na)
         self._val_pts.setText(f"{assigned_points} / {total_points}")
+        scale_txt = f"{pixels_per_cm:.1f} px/cm" if pixels_per_cm else na
+        self._val_scale.setText(f"{scale_txt} | {total_shapes}")
 
     def _refresh_slider_labels(self) -> None:
         self._val_bright.setText(f"{self._sld_bright.value():+d}%")
