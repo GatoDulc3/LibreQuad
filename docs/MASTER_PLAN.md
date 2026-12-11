@@ -7,7 +7,7 @@
 - **Idioma:** Interfaz **bilingüe Español / Inglés** conmutable en caliente (`i18n` basado en catálogos JSON ligeros).
 - **Compatibilidad CPCe:** **Bidireccional completa con CPCe 4.1** (lectura y escritura de `.cpc` con conversión exacta `twips <-> píxeles` inmune a DPI y resolución multiplataforma de rutas Windows, más lectura/edición/escritura de listas jerárquicas `.txt`).
 - **Formato Moderno Nativo:** `.lquad.json` por fotocuadrante y `.lqproj` por proyecto/campaña para preservar geometría de perspectiva, filtros submarinos no destructivos, EXIF/GPS, series temporales y QA/QC.
-- **Enfoque Ecológico:** Bentos general (intermareal rocoso, macroalgas, invertebrados sésiles, sustrato, fondos blandos) + modo de compatibilidad exacta con **Arrecifes de Coral** (lógica `TWS` excluida del total válido).
+- **Enfoque Ecológico (Modelo de 3 Dominios):** Separación explícita entre **`BIOTIC`** (organismos vivos), **`SUBSTRATE`** (sustrato abiótico discriminado: duro/roca, blando/fango, arena, grava/cascajo, conchilla, mixto, artificial) y **`EXCLUDED` / `TWS`** (artefactos no observables: marco, cinta, sombra, burbuja, desenfoque). Así, `Biota + Sustrato = 100% del fondo válido`, los artefactos `TWS` no sesgan la cobertura, y el sustrato abiótico **no contamina los índices de diversidad biológica** ($S$, $H'$, Simpson, $J'$) sino que se aprovecha como caracterización de hábitat / covariable ambiental. Incluye además modo de compatibilidad exacta con **Arrecifes de Coral**.
 - **Salidas sin Excel:** Generación nativa de libros **LibreOffice Calc (`.ods`)** con múltiples pestañas, formato y fórmulas editables + botón *"Abrir en LibreOffice Calc"*, matrices listas para **R (`vegan` / `tidyverse`)**, CSV/XLSX y gráficos integrados (incluyendo curva de acumulación/estabilización).
 - **Productividad e IA:** Núcleo ultraliviano sin dependencias pesadas de GPU, optimizado para teclado y lupa dinámica, con una arquitectura de **plugin opcional en la Fase 10** para clasificación asistida de puntos y segmentación de áreas tipo *Segment Anything (SAM)*.
 
@@ -65,9 +65,9 @@ LibreQuad/
 
 Cada fase está dimensionada para completarse cómodamente en **una sola sesión**, dejando código funcional, tests en verde (`pytest`) y un commit limpio en Git antes de pasar a la siguiente.
 
-### Fase 1 — Cimientos, Modelos de Datos, i18n y Compatibilidad Taxonómica (`.txt`)
-- **Alcance:** Configuración de `pyproject.toml`, entorno virtual `.venv`, sistema bilingüe `es`/`en`, modelos centrales (`models.py`), parser/escritor 100% compatible de archivos de códigos CPCe `.txt` (`taxonomy_io.py`) y 4 plantillas listas (Coral, Intermareal Rocoso, Macroalgas, Sustrato/Invertebrados).
-- **Criterio de cierre:** `pytest tests/test_taxonomy.py` pasando al 100% (lectura/escritura round-trip de `.txt` de CPCe, manejo de `NOTES, NOTES, NOTES` y banderas de exclusión `TWS`).
+### Fase 1 — Cimientos, Modelos de Datos (3 Dominios), i18n y Compatibilidad Taxonómica (`.txt`)
+- **Alcance:** Configuración de `pyproject.toml`, entorno virtual `.venv`, sistema bilingüe `es`/`en`, modelos centrales (`models.py`) con soporte nativo del **modelo de 3 dominios (`Domain.BIOTIC`, `Domain.SUBSTRATE`, `Domain.EXCLUDED`)**, parser/escritor 100% compatible de archivos de códigos CPCe `.txt` + catálogo extendido `.lqcodes.json` (`taxonomy_io.py`), y 4 plantillas listas (Coral, Intermareal Rocoso, Macroalgas, Fondos Blandos/Fouling) con categorías detalladas de sustrato (duro/roca, blando/fango, arena, grava/cascajo, conchilla, mixto, artificial) separadas de `TWS` (marco, cinta, sombra, desenfoque).
+- **Criterio de cierre:** `pytest tests/test_taxonomy.py` pasando al 100% (lectura/escritura round-trip de `.txt` de CPCe, preservación de los 3 dominios, manejo de `NOTES, NOTES, NOTES` y separación limpia entre sustratos abióticos y artefactos `TWS`).
 
 ### Fase 2 — Motor Bidireccional `.cpc` + Formato Nativo `.lquad.json` y Muestreo de Puntos
 - **Alcance:** Parser y exportador `.cpc` (`cpc_io.py`) con conversión exacta `twips <-> px` y buscador inteligente de rutas Windows en Linux; serializador `.lquad.json` (`native_io.py`); motor de muestreo reproducible con semilla (`sampling.py`: aleatorio simple, aleatorio estratificado `RxC x N`, grilla uniforme y matriz fija de puntos).
@@ -85,9 +85,14 @@ Cada fase está dimensionada para completarse cómodamente en **una sola sesión
 - **Alcance:** Herramienta interactiva de **corrección de perspectiva de 4 esquinas (homografía)** con dimensiones reales del marco (`cm`), calibración lineal con regla/escala, y herramientas vectoriales de **áreas planares** (polígono, mano alzada, elipse/círculo) y **longitudes/diámetros** (polilínea), incluyendo su lectura/exportación hacia `.cpc` y `.lquad.json`.
 - **Criterio de cierre:** Tests geométricos exactos (`cm` y `cm²`) sobre figuras sintéticas de tamaño conocido y trazado fluido en el lienzo Qt6.
 
-### Fase 6 — Motor Estadístico, Exportación Nativa a LibreOffice Calc (`.ods`) y Matrices para R
-- **Alcance:** Cálculo por foto y por sitio/transecta/lote de conteos, `% Cobertura válida` (excluyendo `TWS`), `% Total`, Media, DE, EE, Riqueza ($S$), Shannon-Wiener ($H'$ en $\ln$, $\log_2$, $\log_{10}$), Simpson ($1-D$ y $D$), Equitatividad de Pielou ($J'$) y resúmenes de áreas/longitudes. Generador `.ods` (`odfpy`) con pestañas formateadas, fórmulas reales de Calc y botón **"Abrir en LibreOffice Calc"**, más exportador **CSV Tidy** y **Matriz Comunidad $\times$ Sitio para `vegan` en R** (y `.xlsx` opcional).
-- **Criterio de cierre:** Validación numérica contra resultados conocidos de CPCe/`vegan` y apertura directa sin errores del `.ods` generado en LibreOffice Calc 26.2.
+### Fase 6 — Motor Estadístico (3 Dominios), Exportación a LibreOffice Calc (`.ods`) y Matrices para R
+- **Alcance:** Cálculo por foto y por sitio/transecta/lote diferenciando los 3 dominios:
+  - `% Cobertura del fondo válido` (`Biota + Sustrato = 100%`, excluyendo `TWS`), desglosado por especie/categoría, total biótico vs. espacio abiótico libre y tipo de sustrato (duro, blando, arena, grava, mixto, etc.).
+  - `% Composición biótica relativa` (solo sobre `BIOTIC`) e índices de biodiversidad calculados **exclusivamente sobre organismos vivos** para no contaminarlos con sustrato: Riqueza ($S$), Shannon-Wiener ($H'$ en $\ln$, $\log_2$, $\log_{10}$), Simpson ($1-D$ y $D$) y Equitatividad de Pielou ($J'$).
+  - `% Artefactos / TWS` sobre puntos totales (con alerta de control de calidad fotográfico), más Media, DE, EE y resúmenes de áreas/longitudes.
+  - Generador `.ods` (`odfpy`) con pestañas formateadas (Resumen Fondo, Comunidad Biótica, Sustratos/Hábitat, Áreas/Longitudes, Calidad `TWS`), fórmulas reales de Calc y botón **"Abrir en LibreOffice Calc"**.
+  - Exportador para **R (`vegan` / `tidyverse`)**: `community_matrix.csv` (especies `BIOTIC` $\times$ muestra), `substrate_env_matrix.csv` (% de cada tipo de sustrato + metadatos ambientales por muestra, listo para `RDA`/`CCA`/`PERMANOVA`) y CSV Tidy (+ `.xlsx` opcional).
+- **Criterio de cierre:** Validación numérica contra resultados conocidos de CPCe/`vegan` (verificando que `SUBSTRATE` sume al fondo pero no altere $H'$ ni $S$) y apertura directa sin errores del `.ods` en LibreOffice Calc 26.2.
 
 ### Fase 7 — Vista Previa Estadística en Vivo y Exportación de Figuras para Publicación
 - **Alcance:** Panel estadístico integrado en la app con tabla resumen y **curva de acumulación / estabilización de especies vs. puntos/cuadrantes**, más exportador gráfico de alta resolución (PNG/TIFF/PDF) de fotocuadrantes anotados con puntos/polígonos coloreados, **barra de escala métrica** y leyenda taxonómica lista para informes y *papers*.
@@ -101,9 +106,15 @@ Cada fase está dimensionada para completarse cómodamente en **una sola sesión
 - **Alcance:** Carga directa y revelado no destructivo de archivos **RAW de cámara** (`.ORF` de Olympus/OM System TG, `.CR2/.CR3`, `.NEF`, `.ARW`, `.DNG` mediante `rawpy`/`imageio`) y módulo de **corrección de distorsión radial/ojo de pez** con perfiles configurables para GoPro y cúpulas submarinas.
 - **Criterio de cierre:** Procesamiento de imágenes RAW/gran angular manteniendo coordenadas trazables y exportación limpia.
 
-### Fase 10 — Plugin Opcional de IA Local y Empaquetado Multiplataforma
-- **Alcance:** Implementación del plugin desacoplado (`plugins/ai_assistant.py`, activable solo si el usuario instala las dependencias opcionales `[ai]`) para: (a) entrenar un clasificador rápido sobre parches de tus propios archivos `.cpc`/`.lquad.json` y pre-sugerir códigos, y (b) trazado asistido de colonias/parches con un clic (MobileSAM/ONNX ligero en CPU o GPU). Además, scripts de empaquetado (`AppImage`/`.deb` en Linux, ejecutable Windows/macOS) y guía de usuario.
-- **Criterio de cierre:** App base funcionando al 100% sin el plugin, plugin funcionando al instalar extras `[ai]`, y ejecutable empaquetado probado en Ubuntu.
+### Fase 10 — Plugin Opcional de IA Local e Instaladores para Usuario Final (Sin Terminal)
+- **Alcance:**
+  1. **Plugin desacoplado de IA (`plugins/ai_assistant.py`):** Activable solo si se instalan extras `[ai]`, para entrenar un clasificador rápido sobre parches de tus propios archivos `.cpc`/`.lquad.json` y trazado asistido de colonias/parches con un clic (MobileSAM/ONNX ligero en CPU o GPU).
+  2. **Instaladores de doble clic para usuarios finales (sin requerir Python ni terminal):**
+     - **Linux:** Ejecutable portable **`.AppImage`** (doble clic en cualquier distribución) e instalador **`.deb`** para Ubuntu/Debian (ícono en menú de aplicaciones y asociación de archivos `.cpc` / `.lquad.json`). *(Nota: desde la Fase 3 ya se incluirá un lanzador local `.desktop` para probar la ventana con un clic durante el desarrollo).*
+     - **Windows:** Instalador gráfico clásico **`LibreQuad-Setup.exe`** (PyInstaller + Inno Setup, con acceso directo en Escritorio) y `.zip` portable para colegas que migran desde CPCe.
+     - **macOS:** Paquete **`.app` / `.dmg`**.
+     - Pipeline automatizado de compilación multiplataforma (GitHub Actions) + manual rápido de usuario bilingüe.
+- **Criterio de cierre:** App base funcionando al 100% sin el plugin, plugin funcionando con `[ai]`, e instalador/ejecutable de escritorio (`.AppImage` / `.deb`) generado y probado en Ubuntu.
 
 ---
 

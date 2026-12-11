@@ -11,3 +11,6 @@ dist/
 .ruff_cache/
 *.swp
 .DS_Store
+.Rhistory
+.RData
+.Rproj.user/

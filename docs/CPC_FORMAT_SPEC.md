@@ -32,9 +32,27 @@ Los archivos de códigos de CPCe son archivos de texto plano delimitados por com
    ```
    Seguida de pares `"CODIGO_NOTA","Descripción"` (ej. `"BL","Bleached"`, `"EPI","Epibionts"`).
 
-### Reglas ecológicas en LibreQuad
-- **Compatibilidad Coral / TWS:** Por defecto, el grupo `TWS` (*Tape, Wand, Shadow*) se marca con `exclude_from_valid_total = true` (se reporta sobre el total bruto de puntos, pero se excluye del denominador de cobertura biológica/sustrato válido, replicando exactamente la matemática de CPCe).
-- **Generalización bentónica:** LibreQuad permite marcar cualquier grupo como *Excluido* (marco, sombra, burbuja, desenfoque), *Biótico* o *Abiótico*, e incluye plantillas listas para **Arrecife de Coral**, **Intermareal Rocoso**, **Praderas de Macroalgas** y **Fondos Blandos / Fouling**.
+### Reglas ecológicas en LibreQuad: Modelo de 3 Dominios (`BIOTIC` / `SUBSTRATE` / `EXCLUDED`)
+
+Para evitar el problema clásico de CPCe (donde el sustrato libre contaminaba los índices de diversidad biológica o se perdía dentro de `TWS`), cada grupo mayor pertenece a uno de **3 dominios ecológicos**:
+
+1. **`BIOTIC` (Biota / Organismos vivos):**
+   - Corales, macroalgas, esponjas, ascidias, bivalvos, cirripedios, briozoos, pastos marinos, etc.
+   - Suma al **100% del fondo válido observado** (`N_valid = N_biotic + N_substrate`).
+   - Es el **único dominio** utilizado para calcular **Riqueza de especies ($S$), Shannon-Wiener ($H'$), Simpson ($1-D$ y $D$), Equitatividad de Pielou ($J'$)**, `% de composición biótica relativa` (`n_i / N_biotic`) y la matriz principal de especies (`community_matrix.csv`) para `vegan` en R.
+2. **`SUBSTRATE` (Sustrato abiótico natural / espacio libre):**
+   - Categorías discriminadas por defecto (personalizables): **Duro / Roca consolidada** (`HARD`), **Blando / Fango-Limo** (`SOFT`), **Arena** (`SAND`), **Grava / Cascajo / Rodados** (`GRAV`), **Conchilla / Biodetrito** (`SHLL`), **Mixto** (`MIXD`) y **Sustrato artificial** (`ARTF`).
+   - **Sí suma al 100% del fondo válido observado** (`n_i / N_valid`), cuantificando espacio libre disponible y composición física del hábitat.
+   - **No entra** en los índices de diversidad biológica ($H'$, Simpson, $S$, $J'$).
+   - Se exporta como pestaña/bloque dedicado en LibreOffice Calc (`.ods`) y como tabla paralela de **covariables ambientales/hábitat (`substrate_env_matrix.csv`)** lista para análisis multivariados en R (`RDA`, `CCA`, `PERMANOVA` / `adonis2`).
+3. **`EXCLUDED` (Artefactos / Área no observable — compatible con `TWS`):**
+   - Marco del cuadrante, cinta, varilla, sombra oscura, burbuja, sedimento en suspensión o zona fuera de foco (`TWS`: *Tape, Wand, Shadow, Frame, Blur*).
+   - Se **excluye del denominador del fondo válido** (`N_valid = N_total - N_excluded`) porque oculta qué había realmente debajo, reportándose aparte sobre `N_total` como indicador de calidad fotográfica (con alerta configurable si supera ej. 20–30%).
+
+#### Compatibilidad transparente con `.txt` y `.cpc` de CPCe 4.1
+- Al **exportar** a `.txt` / `.cpc` estándar de CPCe 4.1, los tres dominios se escriben como grupos mayores válidos de CPCe (por ejemplo `"SUB","Abiotic Substrate"` y `"TWS","Tape, Wand, Shadow"`), manteniendo compatibilidad 100% con colegas en Windows.
+- En el catálogo nativo (`.lqcodes.json`) —y al reimportar listas `.txt` mediante reglas por código (`TWS` $\rightarrow$ `EXCLUDED`; `SUB`/`Abiotic` $\rightarrow$ `SUBSTRATE`; resto $\rightarrow$ `BIOTIC`, editable en la UI)— LibreQuad preserva siempre el dominio exacto de cada grupo.
+- Incluye plantillas preconfiguradas con los 3 dominios para **Arrecife de Coral**, **Intermareal Rocoso**, **Praderas de Macroalgas** y **Fondos Blandos / Fouling**.
 
 ---
 
