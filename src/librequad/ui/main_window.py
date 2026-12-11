@@ -1,12 +1,14 @@
-"""Main bilingual desktop window for LibreQuad (Phase 3: Viewer, Loupe, Underwater Filters & EXIF)."""
+"""Main bilingual desktop window for LibreQuad (Phases 3-4: Viewer, Loupe, Fast Annotation, .cpc/.lquad IO)."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
 from librequad import __version__
+from librequad.core.cpc_io import write_cpc_file
 from librequad.core.image_pipeline import (
     apply_visual_filters,
     extract_exif_metadata,
@@ -20,15 +22,29 @@ from librequad.core.models import (
     TaxonomyCatalog,
     VisualFilterSettings,
 )
-from librequad.core.native_io import load_quadrat
-from librequad.core.sampling import apply_sampling_to_quadrat
+from librequad.core.native_io import load_quadrat, write_native_quadrat
+from librequad.core.sampling import (
+    FixedPointMatrix,
+    apply_sampling_to_quadrat,
+    save_point_matrix,
+)
 from librequad.core.taxonomy_io import load_taxonomy
 from librequad.core.templates import create_template_catalog
 from librequad.i18n import get_i18n, get_language, set_language, tr
 from librequad.ui.canvas_view import QuadratCanvasView
+from librequad.ui.code_assigner import CodeAssignerPanel
+from librequad.ui.dialogs.sampling_dialog import SamplingDialog
 from librequad.ui.image_controls import ImageControlsPanel
 from librequad.ui.loupe_widget import LoupeWidget
-from librequad.ui.qt_compat import QAction, QtCore, QtGui, QtWidgets, qenum
+from librequad.ui.qt_compat import (
+    QAction,
+    QtCore,
+    QtGui,
+    QtWidgets,
+    exec_qt,
+    qenum,
+)
+from librequad.ui.taxonomy_editor import TaxonomyEditorDialog
 
 _SUPPORTED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 _SUPPORTED_ANNOTATION_EXTS = {".cpc", ".json"}
@@ -39,7 +55,6 @@ def build_synthetic_underwater_demo() -> tuple[np.ndarray, QuadratAnnotation, Ta
     h, w = 900, 1200
     rng = np.random.default_rng(2026)
 
-    # Base rocky/sandy gradient with realistic underwater cyan-green cast
     yy, xx = np.mgrid[0:h, 0:w]
     rock_tex = (
         45.0
@@ -47,31 +62,27 @@ def build_synthetic_underwater_demo() -> tuple[np.ndarray, QuadratAnnotation, Ta
         + rng.normal(0.0, 9.0, size=(h, w))
     )
     rgb = np.zeros((h, w, 3), dtype=np.float32)
-    rgb[:, :, 0] = np.clip(rock_tex * 0.72, 15, 220)  # Attenuated Red underwater
-    rgb[:, :, 1] = np.clip(rock_tex * 1.45 + 32.0, 30, 240)  # Strong Green
-    rgb[:, :, 2] = np.clip(rock_tex * 1.65 + 48.0, 40, 250)  # Strong Blue
+    rgb[:, :, 0] = np.clip(rock_tex * 0.72, 15, 220)
+    rgb[:, :, 1] = np.clip(rock_tex * 1.45 + 32.0, 30, 240)
+    rgb[:, :, 2] = np.clip(rock_tex * 1.65 + 48.0, 40, 250)
 
-    # Sandy patches (SUB: SAND)
     sand_mask = ((xx - 860) ** 2) / (230**2) + ((yy - 610) ** 2) / (170**2) < 1.0
     rgb[sand_mask, 0] = np.clip(138 + rng.normal(0, 8, np.count_nonzero(sand_mask)), 80, 230)
     rgb[sand_mask, 1] = np.clip(175 + rng.normal(0, 8, np.count_nonzero(sand_mask)), 100, 245)
     rgb[sand_mask, 2] = np.clip(168 + rng.normal(0, 8, np.count_nonzero(sand_mask)), 100, 245)
 
-    # Green macroalgae patches (BIOTIC: ULVA)
     for cx, cy, rx, ry in ((340, 290, 145, 95), (420, 620, 120, 85)):
         m = ((xx - cx) ** 2) / (rx**2) + ((yy - cy) ** 2) / (ry**2) < 1.0
         rgb[m, 0] = np.clip(35 + rng.normal(0, 6, np.count_nonzero(m)), 10, 120)
         rgb[m, 1] = np.clip(165 + rng.normal(0, 12, np.count_nonzero(m)), 90, 240)
         rgb[m, 2] = np.clip(95 + rng.normal(0, 8, np.count_nonzero(m)), 40, 180)
 
-    # Mussel bed patches (BIOTIC: MYT)
     for cx, cy, r in ((670, 310, 115), (620, 440, 85)):
         m = (xx - cx) ** 2 + (yy - cy) ** 2 < r**2
         rgb[m, 0] = np.clip(28 + rng.normal(0, 7, np.count_nonzero(m)), 10, 90)
         rgb[m, 1] = np.clip(52 + rng.normal(0, 8, np.count_nonzero(m)), 20, 115)
         rgb[m, 2] = np.clip(88 + rng.normal(0, 9, np.count_nonzero(m)), 35, 145)
 
-    # White PVC quadrat frame along outer 45 px border (EXCLUDED: TAPE)
     frame_mask = (
         ((xx >= 35) & (xx <= 62) & (yy >= 35) & (yy <= h - 35))
         | ((xx >= w - 62) & (xx <= w - 35) & (yy >= 35) & (yy <= h - 35))
@@ -98,7 +109,6 @@ def build_synthetic_underwater_demo() -> tuple[np.ndarray, QuadratAnnotation, Ta
     )
     apply_sampling_to_quadrat(ann, SamplingMethod.STRATIFIED_RANDOM, rows=5, cols=5, points_per_cell=1, seed=42)
 
-    # Pre-assign several points across BIOTIC, SUBSTRATE, and EXCLUDED domains + leave some unassigned
     sample_codes = ["ULVA", "MYT", "HARD", "SAND", "BAL", "CORA", "MIXD", "SHAD", "HARD", "ULVA"]
     for i, code in enumerate(sample_codes):
         if i < len(ann.points):
@@ -108,17 +118,19 @@ def build_synthetic_underwater_demo() -> tuple[np.ndarray, QuadratAnnotation, Ta
 
 
 class LibreQuadMainWindow(QtWidgets.QMainWindow):
-    """Main desktop window integrating Batch Explorer, Photoquadrat Canvas, Loupe, and Underwater Filters."""
+    """Main desktop window integrating Batch Explorer, Fast Code Assigner, Canvas, Loupe, and Filters."""
 
     def __init__(self, initial_path: str | Path | None = None) -> None:
         super().__init__()
-        self.resize(1420, 880)
+        self.resize(1480, 900)
 
         self._raw_rgb: np.ndarray | None = None
         self._filtered_rgb: np.ndarray | None = None
         self._annotation: QuadratAnnotation | None = None
+        self._current_save_path: Path | None = None
         self._taxonomy: TaxonomyCatalog = create_template_catalog("rocky_intertidal", lang=get_language())
         self._folder_paths: list[Path] = []
+        self._undo_stack: list[tuple[int, str, list[str]]] = []
 
         self._build_ui()
         self._unsub_i18n = get_i18n().subscribe(lambda _: self.retranslate_ui())
@@ -138,6 +150,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
     def _build_ui(self) -> None:
+        left_area = qenum(QtCore.Qt, "DockWidgetArea", "LeftDockWidgetArea")
+        right_area = qenum(QtCore.Qt, "DockWidgetArea", "RightDockWidgetArea")
+
         # Center canvas
         self._canvas = QuadratCanvasView(self)
         self._canvas.set_taxonomy(self._taxonomy)
@@ -146,22 +161,29 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._canvas.activeBoundsDrawn.connect(self._on_active_bounds_drawn)
         self.setCentralWidget(self._canvas)
 
-        # Left Dock: Folder / Batch explorer
+        # Left Top Dock: Folder / Batch explorer
         self._dock_files = QtWidgets.QDockWidget(self)
-        self._dock_files.setAllowedAreas(
-            qenum(QtCore.Qt, "DockWidgetArea", "LeftDockWidgetArea")
-            | qenum(QtCore.Qt, "DockWidgetArea", "RightDockWidgetArea")
-        )
+        self._dock_files.setAllowedAreas(left_area | right_area)
         self._file_list = QtWidgets.QListWidget()
+        self._file_list.setMaximumHeight(190)
         self._file_list.currentRowChanged.connect(self._on_file_list_row_changed)
         self._dock_files.setWidget(self._file_list)
-        self.addDockWidget(qenum(QtCore.Qt, "DockWidgetArea", "LeftDockWidgetArea"), self._dock_files)
+        self.addDockWidget(left_area, self._dock_files)
+
+        # Left Bottom Dock: Fast 3-Domain Code Assigner
+        self._dock_assigner = QtWidgets.QDockWidget(self)
+        self._dock_assigner.setAllowedAreas(left_area | right_area)
+        self._assigner = CodeAssignerPanel(self._taxonomy, self)
+        self._assigner.codeAssigned.connect(self.assign_code_to_active_point)
+        self._assigner.notesChanged.connect(self.set_notes_for_active_point)
+        self._dock_assigner.setWidget(self._assigner)
+        self.addDockWidget(left_area, self._dock_assigner)
 
         # Right Top Dock: Dynamic Loupe
         self._dock_loupe = QtWidgets.QDockWidget(self)
         self._loupe = LoupeWidget(self)
         self._dock_loupe.setWidget(self._loupe)
-        self.addDockWidget(qenum(QtCore.Qt, "DockWidgetArea", "RightDockWidgetArea"), self._dock_loupe)
+        self.addDockWidget(right_area, self._dock_loupe)
 
         # Right Bottom Dock: Underwater Visual Filters, Virtual Grid & EXIF
         self._dock_controls = QtWidgets.QDockWidget(self)
@@ -174,12 +196,16 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(self._controls)
         self._dock_controls.setWidget(scroll)
-        self.addDockWidget(qenum(QtCore.Qt, "DockWidgetArea", "RightDockWidgetArea"), self._dock_controls)
+        self.addDockWidget(right_area, self._dock_controls)
 
-        # Menus & Toolbar
         self._build_menus_and_toolbar()
 
-        # Status bar
+        # Quick search shortcut Ctrl+K
+        self._act_focus_search = QAction("Focus Search", self)
+        self._act_focus_search.setShortcut(QtGui.QKeySequence("Ctrl+K"))
+        self._act_focus_search.triggered.connect(self._assigner.focus_search)
+        self.addAction(self._act_focus_search)
+
         self._lbl_status_main = QtWidgets.QLabel()
         self._lbl_status_coords = QtWidgets.QLabel()
         self.statusBar().addWidget(self._lbl_status_main, 1)
@@ -188,6 +214,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     def _build_menus_and_toolbar(self) -> None:
         menubar = self.menuBar()
 
+        # 1. File Menu
         self._menu_file = menubar.addMenu("")
         self._act_open = QAction("", self)
         self._act_open.setShortcut(QtGui.QKeySequence("Ctrl+O"))
@@ -200,6 +227,14 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_demo = QAction("", self)
         self._act_demo.triggered.connect(self.load_demo_quadrat)
 
+        self._act_save_native = QAction("", self)
+        self._act_save_native.setShortcut(QtGui.QKeySequence("Ctrl+S"))
+        self._act_save_native.triggered.connect(self.prompt_save_native)
+
+        self._act_export_cpc = QAction("", self)
+        self._act_export_cpc.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
+        self._act_export_cpc.triggered.connect(self.prompt_export_cpc)
+
         self._act_quit = QAction("", self)
         self._act_quit.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
         self._act_quit.triggered.connect(self.close)
@@ -208,8 +243,40 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_file.addAction(self._act_open_folder)
         self._menu_file.addAction(self._act_demo)
         self._menu_file.addSeparator()
+        self._menu_file.addAction(self._act_save_native)
+        self._menu_file.addAction(self._act_export_cpc)
+        self._menu_file.addSeparator()
         self._menu_file.addAction(self._act_quit)
 
+        # 2. Sampling & Codes Menu
+        self._menu_tools = menubar.addMenu("")
+        self._act_gen_points = QAction("", self)
+        self._act_gen_points.setShortcut(QtGui.QKeySequence("Ctrl+G"))
+        self._act_gen_points.triggered.connect(self.open_sampling_dialog)
+
+        self._act_save_matrix = QAction("", self)
+        self._act_save_matrix.triggered.connect(self.prompt_save_fixed_matrix)
+
+        self._act_edit_tax = QAction("", self)
+        self._act_edit_tax.setShortcut(QtGui.QKeySequence("Ctrl+T"))
+        self._act_edit_tax.triggered.connect(self.open_taxonomy_editor)
+
+        self._act_load_tax = QAction("", self)
+        self._act_load_tax.triggered.connect(self.prompt_load_taxonomy_file)
+
+        self._act_undo = QAction("", self)
+        self._act_undo.setShortcut(QtGui.QKeySequence("Ctrl+Z"))
+        self._act_undo.triggered.connect(self.undo_last_assignment)
+
+        self._menu_tools.addAction(self._act_gen_points)
+        self._menu_tools.addAction(self._act_save_matrix)
+        self._menu_tools.addSeparator()
+        self._menu_tools.addAction(self._act_edit_tax)
+        self._menu_tools.addAction(self._act_load_tax)
+        self._menu_tools.addSeparator()
+        self._menu_tools.addAction(self._act_undo)
+
+        # 3. View Menu
         self._menu_view = menubar.addMenu("")
         self._act_zoom_in = QAction("", self)
         self._act_zoom_in.setShortcut(QtGui.QKeySequence("Ctrl++"))
@@ -230,7 +297,6 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_toggle_grid = QAction("", self)
         self._act_toggle_grid.setCheckable(True)
         self._act_toggle_grid.setChecked(True)
-        self._act_toggle_grid.setShortcut(QtGui.QKeySequence("G"))
         self._act_toggle_grid.toggled.connect(self._canvas.set_show_grid)
 
         self._menu_view.addAction(self._act_zoom_in)
@@ -240,6 +306,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_view.addSeparator()
         self._menu_view.addAction(self._act_toggle_grid)
 
+        # 4. Language Menu
         self._menu_lang = menubar.addMenu("")
         self._act_lang_es = QAction("Español (ES)", self)
         self._act_lang_es.setCheckable(True)
@@ -260,6 +327,15 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_open.triggered.connect(self.prompt_open_file)
         self._tb_folder = QAction("", self)
         self._tb_folder.triggered.connect(self.prompt_open_folder)
+        self._tb_save_native = QAction("", self)
+        self._tb_save_native.triggered.connect(self.prompt_save_native)
+        self._tb_export_cpc = QAction("", self)
+        self._tb_export_cpc.triggered.connect(self.prompt_export_cpc)
+
+        self._tb_sampling = QAction("", self)
+        self._tb_sampling.triggered.connect(self.open_sampling_dialog)
+        self._tb_taxonomy = QAction("", self)
+        self._tb_taxonomy.triggered.connect(self.open_taxonomy_editor)
         self._tb_demo = QAction("", self)
         self._tb_demo.triggered.connect(self.load_demo_quadrat)
 
@@ -267,7 +343,6 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_fit.triggered.connect(self._canvas.zoom_fit)
         self._tb_100 = QAction("", self)
         self._tb_100.triggered.connect(self._canvas.zoom_100)
-
         self._tb_draw_bounds = QAction("", self)
         self._tb_draw_bounds.setCheckable(True)
         self._tb_draw_bounds.toggled.connect(self._on_draw_bounds_toggled)
@@ -285,11 +360,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._cmb_lang.addItem("EN — English", "en")
         self._cmb_lang.currentIndexChanged.connect(self._on_toolbar_lang_changed)
 
-        for act in (
-            self._tb_open,
-            self._tb_folder,
-            self._tb_demo,
-        ):
+        for act in (self._tb_open, self._tb_folder, self._tb_save_native, self._tb_export_cpc):
+            tb.addAction(act)
+        tb.addSeparator()
+        for act in (self._tb_sampling, self._tb_taxonomy, self._tb_demo):
             tb.addAction(act)
         tb.addSeparator()
         for act in (self._tb_fit, self._tb_100, self._tb_draw_bounds):
@@ -308,7 +382,16 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_open.setText(tr("menu.open"))
         self._act_open_folder.setText(tr("menu.open_folder"))
         self._act_demo.setText(tr("menu.load_demo"))
+        self._act_save_native.setText(tr("menu.save_native"))
+        self._act_export_cpc.setText(tr("menu.export_cpc"))
         self._act_quit.setText(tr("menu.quit"))
+
+        self._menu_tools.setTitle(tr("menu.tools"))
+        self._act_gen_points.setText(tr("menu.generate_points"))
+        self._act_save_matrix.setText(tr("menu.save_matrix"))
+        self._act_edit_tax.setText(tr("menu.edit_taxonomy"))
+        self._act_load_tax.setText(tr("menu.load_taxonomy"))
+        self._act_undo.setText(tr("menu.undo_assign"))
 
         self._menu_view.setTitle(tr("menu.view"))
         self._act_zoom_in.setText(tr("menu.zoom_in"))
@@ -326,6 +409,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
         self._tb_open.setText(tr("toolbar.open"))
         self._tb_folder.setText(tr("toolbar.open_folder"))
+        self._tb_save_native.setText(tr("toolbar.save_native"))
+        self._tb_export_cpc.setText(tr("toolbar.export_cpc"))
+        self._tb_sampling.setText(tr("toolbar.sampling"))
+        self._tb_taxonomy.setText(tr("toolbar.taxonomy"))
         self._tb_demo.setText(tr("toolbar.demo"))
         self._tb_fit.setText(tr("toolbar.fit"))
         self._tb_100.setText(tr("toolbar.zoom_100"))
@@ -334,9 +421,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_next_pt.setText(tr("toolbar.next_point"))
 
         self._dock_files.setWindowTitle(tr("dock.files"))
+        self._dock_assigner.setWindowTitle(tr("dock.assigner"))
         self._dock_loupe.setWindowTitle(tr("dock.loupe"))
         self._dock_controls.setWindowTitle(tr("dock.controls"))
 
+        self._assigner.retranslate_ui()
         self._loupe.retranslate_ui()
         self._controls.retranslate_ui()
         self._refresh_metadata_and_status()
@@ -344,6 +433,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     @property
     def current_annotation(self) -> QuadratAnnotation | None:
         return self._annotation
+
+    @property
+    def taxonomy(self) -> TaxonomyCatalog:
+        return self._taxonomy
 
     @property
     def canvas(self) -> QuadratCanvasView:
@@ -357,10 +450,206 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     def controls(self) -> ImageControlsPanel:
         return self._controls
 
+    @property
+    def assigner(self) -> CodeAssignerPanel:
+        return self._assigner
+
+    def set_taxonomy_catalog(self, catalog: TaxonomyCatalog) -> None:
+        self._taxonomy = catalog
+        self._canvas.set_taxonomy(catalog)
+        self._assigner.set_catalog(catalog)
+        if self._annotation is not None:
+            self._assigner.update_progress(self._annotation.points)
+            idx = self._canvas.active_point_index
+            pt = self._annotation.points[idx] if 0 <= idx < len(self._annotation.points) else None
+            self._assigner.sync_active_point(pt)
+
+    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
+        # Support single-key subcategory hotkeys when focus is not inside a text input
+        focused = QtWidgets.QApplication.focusWidget()
+        if not isinstance(focused, (QtWidgets.QLineEdit, QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
+            key_txt = event.text().strip()
+            if len(key_txt) == 1 and self._annotation is not None and self._annotation.points:
+                for sub in self._taxonomy.subcategories:
+                    if sub.hotkey and sub.hotkey.lower() == key_txt.lower():
+                        self.assign_code_to_active_point(sub.code)
+                        event.accept()
+                        return
+                if key_txt == "/":
+                    self._assigner.focus_search()
+                    event.accept()
+                    return
+        super().keyPressEvent(event)
+
+    def assign_code_to_active_point(self, code: str) -> None:
+        if self._annotation is None or not self._annotation.points:
+            return
+        idx = self._canvas.active_point_index
+        if not (0 <= idx < len(self._annotation.points)):
+            idx = 0
+
+        pt = self._annotation.points[idx]
+        self._undo_stack.append((idx, pt.code, list(pt.notes)))
+        pt.code = code.strip()
+        pt.timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+        sub = self._taxonomy.get_subcategory(pt.code) if pt.code else None
+        sub_name = sub.name if sub is not None else tr("loupe.unassigned")
+
+        target_idx = idx
+        if pt.code and self._assigner.auto_advance and len(self._annotation.points) > 1:
+            # Prefer next unassigned point; otherwise step sequentially
+            total = len(self._annotation.points)
+            next_unassigned = -1
+            for step in range(1, total):
+                cand = (idx + step) % total
+                if not self._annotation.points[cand].code:
+                    next_unassigned = cand
+                    break
+            target_idx = next_unassigned if next_unassigned >= 0 else ((idx + 1) % total)
+
+        self._canvas.set_annotations(self._annotation.active_bounds, self._annotation.points, target_idx)
+        if target_idx != idx and self._assigner.center_on_advance:
+            self._canvas.set_active_point_index(target_idx, center_on_point=True)
+
+        self._on_point_selected(target_idx)
+        self._refresh_metadata_and_status()
+        self._lbl_status_main.setText(tr("status.assigned", label=pt.label, code=pt.code or "—", name=sub_name))
+
+    def set_notes_for_active_point(self, notes: list[str]) -> None:
+        if self._annotation is None or not self._annotation.points:
+            return
+        idx = self._canvas.active_point_index
+        if 0 <= idx < len(self._annotation.points):
+            self._annotation.points[idx].notes = list(notes)
+
+    def undo_last_assignment(self) -> bool:
+        if not self._undo_stack or self._annotation is None:
+            return False
+        idx, prev_code, prev_notes = self._undo_stack.pop()
+        if not (0 <= idx < len(self._annotation.points)):
+            return False
+        pt = self._annotation.points[idx]
+        pt.code = prev_code
+        pt.notes = prev_notes
+        self._canvas.set_annotations(self._annotation.active_bounds, self._annotation.points, idx)
+        self._on_point_selected(idx)
+        self._refresh_metadata_and_status()
+        return True
+
+    def save_native_to(self, path: str | Path) -> Path:
+        if self._annotation is None:
+            raise ValueError("No active quadrat annotation to save.")
+        out = Path(path).resolve()
+        write_native_quadrat(self._annotation, out)
+        self._current_save_path = out
+        self._lbl_status_main.setText(tr("status.saved", path=out.name))
+        return out
+
+    def export_cpc_to(self, path: str | Path) -> Path:
+        if self._annotation is None:
+            raise ValueError("No active quadrat annotation to export.")
+        out = Path(path).resolve()
+        write_cpc_file(self._annotation, out)
+        self._lbl_status_main.setText(tr("status.saved", path=out.name))
+        return out
+
+    def save_current_as_fixed_matrix(self, path: str | Path) -> Path:
+        if self._annotation is None or not self._annotation.points:
+            raise ValueError("Active quadrat has no points to save as a fixed matrix.")
+        out = Path(path).resolve()
+        mat = FixedPointMatrix.from_annotation(self._annotation, name=out.stem)
+        save_point_matrix(mat, out)
+        self._lbl_status_main.setText(tr("status.saved", path=out.name))
+        return out
+
+    def prompt_save_native(self) -> None:
+        if self._annotation is None:
+            return
+        default_dir = (
+            self._current_save_path.parent
+            if self._current_save_path is not None
+            else Path(self._annotation.image_path).parent
+            if Path(self._annotation.image_path).is_absolute()
+            else Path.home()
+        )
+        stem = Path(self._annotation.image_path).stem or "quadrat"
+        default_file = default_dir / f"{stem}.lquad.json"
+        chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("dialog.save_lquad_title"),
+            str(default_file),
+            "LibreQuad Native (*.lquad.json *.json)",
+        )
+        if chosen:
+            self.save_native_to(chosen)
+
+    def prompt_export_cpc(self) -> None:
+        if self._annotation is None:
+            return
+        default_dir = (
+            Path(self._annotation.image_path).parent
+            if Path(self._annotation.image_path).is_absolute()
+            else Path.home()
+        )
+        stem = Path(self._annotation.image_path).stem or "quadrat"
+        chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("dialog.save_cpc_title"),
+            str(default_dir / f"{stem}.cpc"),
+            "CPCe 4.1 Annotation (*.cpc)",
+        )
+        if chosen:
+            self.export_cpc_to(chosen)
+
+    def prompt_save_fixed_matrix(self) -> None:
+        if self._annotation is None or not self._annotation.points:
+            return
+        chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("menu.save_matrix"),
+            str(Path.home() / "parcela_fija.lqmatrix.json"),
+            "LibreQuad Fixed Matrix (*.lqmatrix.json)",
+        )
+        if chosen:
+            self.save_current_as_fixed_matrix(chosen)
+
+    def open_sampling_dialog(self) -> None:
+        if self._annotation is None:
+            return
+        b = self._annotation.effective_bounds()
+        dlg = SamplingDialog(self, initial_rows=b.grid_rows, initial_cols=b.grid_cols)
+        if exec_qt(dlg) == int(qenum(QtWidgets.QDialog, "DialogCode", "Accepted")):
+            dlg.apply_to_annotation(self._annotation)
+            self._undo_stack.clear()
+            self._controls.set_bounds_state(self._annotation.active_bounds)
+            first_idx = 0 if self._annotation.points else -1
+            self._canvas.set_annotations(self._annotation.active_bounds, self._annotation.points, first_idx)
+            self._on_point_selected(first_idx)
+            self._refresh_metadata_and_status()
+
+    def open_taxonomy_editor(self) -> None:
+        dlg = TaxonomyEditorDialog(self._taxonomy, self)
+        if exec_qt(dlg) == int(qenum(QtWidgets.QDialog, "DialogCode", "Accepted")):
+            self.set_taxonomy_catalog(dlg.result_catalog)
+
+    def prompt_load_taxonomy_file(self) -> None:
+        chosen, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            tr("menu.load_taxonomy"),
+            str(Path.home()),
+            "CPCe & LibreQuad Codes (*.txt *.json);;All Files (*)",
+        )
+        if chosen:
+            cat = load_taxonomy(chosen)
+            if self._annotation is not None:
+                self._annotation.code_file_path = chosen
+            self.set_taxonomy_catalog(cat)
+
     def load_demo_quadrat(self) -> None:
         rgb, ann, catalog = build_synthetic_underwater_demo()
-        self._taxonomy = catalog
-        self._canvas.set_taxonomy(self._taxonomy)
+        self.set_taxonomy_catalog(catalog)
+        self._current_save_path = None
         self._set_loaded_quadrat(rgb, ann)
 
     def load_path(self, path: str | Path) -> None:
@@ -369,10 +658,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
         if suffix in _SUPPORTED_ANNOTATION_EXTS:
             ann = load_quadrat(file_path)
+            self._current_save_path = file_path if file_path.name.endswith(".json") else None
             if ann.code_file_path and Path(ann.code_file_path).is_file():
                 try:
-                    self._taxonomy = load_taxonomy(ann.code_file_path)
-                    self._canvas.set_taxonomy(self._taxonomy)
+                    self.set_taxonomy_catalog(load_taxonomy(ann.code_file_path))
                 except Exception:
                     pass
 
@@ -382,7 +671,6 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
                 if not ann.exif.datetime and not ann.exif.camera_model and ann.exif.gps_lat is None:
                     ann.exif = extract_exif_metadata(img_candidate)
             else:
-                # Offline .cpc / .lquad without source photo yet: render clean coordinate canvas
                 w = max(100, ann.image_width_px)
                 h = max(100, ann.image_height_px)
                 rgb = np.full((h, w, 3), 30, dtype=np.uint8)
@@ -390,7 +678,6 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             return
 
         if suffix in _SUPPORTED_IMAGE_EXTS:
-            # Auto-detect sibling .lquad.json or .cpc annotation next to the image
             sibling_lquad = file_path.with_suffix(".lquad.json")
             sibling_cpc = file_path.with_suffix(".cpc")
             if sibling_lquad.is_file():
@@ -400,6 +687,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
                 self.load_path(sibling_cpc)
                 return
 
+            self._current_save_path = None
             rgb = load_rgb_image(file_path)
             h, w = rgb.shape[:2]
             exif = extract_exif_metadata(file_path)
@@ -475,22 +763,30 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     def _set_loaded_quadrat(self, raw_rgb: np.ndarray, ann: QuadratAnnotation) -> None:
         self._raw_rgb = raw_rgb
         self._annotation = ann
+        self._undo_stack.clear()
         self._controls.set_filter_settings(ann.visual_filters)
         self._controls.set_bounds_state(ann.active_bounds)
 
         self._filtered_rgb = apply_visual_filters(raw_rgb, ann.visual_filters)
         self._canvas.set_image_rgb(self._filtered_rgb, reset_view=True)
-        first_idx = 0 if ann.points else -1
+
+        # Start on first unassigned point if any, else point 0
+        first_idx = -1
+        if ann.points:
+            first_idx = next((i for i, p in enumerate(ann.points) if not p.code), 0)
         self._canvas.set_annotations(ann.active_bounds, ann.points, active_point_idx=first_idx)
 
         self._loupe.set_image_rgb(self._filtered_rgb)
-        self._loupe.set_active_point(ann.points[first_idx] if first_idx >= 0 else None)
+        active_pt = ann.points[first_idx] if first_idx >= 0 else None
+        self._loupe.set_active_point(active_pt)
+        self._assigner.sync_active_point(active_pt)
         self._refresh_metadata_and_status()
 
     def _refresh_metadata_and_status(self) -> None:
         if self._annotation is None:
             self._lbl_status_main.setText(tr("status.ready"))
             self._controls.update_metadata_display(0, 0, ExifMetadata(), 0, 0)
+            self._assigner.update_progress([])
             return
 
         ann = self._annotation
@@ -502,6 +798,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             assigned_points=assigned,
             total_points=len(ann.points),
         )
+        self._assigner.update_progress(ann.points)
         name = Path(ann.image_path).name
         self._lbl_status_main.setText(
             tr("status.loaded", name=name, w=ann.image_width_px, h=ann.image_height_px, pts=len(ann.points))
@@ -532,7 +829,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         mx = w * (margin_pct / 100.0)
         my = h * (margin_pct / 100.0)
         old = self._annotation.effective_bounds()
-        new_bounds = ActiveBounds(mx, my, max(mx + 10.0, w - mx), max(my + 10.0, h - my), old.grid_rows, old.grid_cols)
+        new_bounds = ActiveBounds(
+            mx, my, max(mx + 10.0, w - mx), max(my + 10.0, h - my), old.grid_rows, old.grid_cols
+        )
         self._annotation.active_bounds = new_bounds
         self._canvas.set_annotations(new_bounds, self._annotation.points, self._canvas.active_point_index)
 
@@ -553,8 +852,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     def _on_point_selected(self, point_idx: int) -> None:
         if self._annotation is None or not (0 <= point_idx < len(self._annotation.points)):
             self._loupe.set_active_point(None)
+            self._assigner.sync_active_point(None)
             return
-        self._loupe.set_active_point(self._annotation.points[point_idx])
+        pt = self._annotation.points[point_idx]
+        self._loupe.set_active_point(pt)
+        self._assigner.sync_active_point(pt)
 
     def _on_canvas_cursor_moved(self, x_px: float, y_px: float, zoom_pct: float) -> None:
         self._lbl_status_coords.setText(

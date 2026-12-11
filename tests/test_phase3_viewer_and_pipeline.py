@@ -114,13 +114,14 @@ class TestHeadlessQtMainWindow(unittest.TestCase):
             self.assertEqual(ann.image_width_px, 1200)
             self.assertEqual(ann.image_height_px, 900)
             self.assertEqual(len(ann.points), 25)
-            self.assertEqual(win.canvas.active_point_index, 0)
+            # Starts automatically on the first unassigned point (index 10 in demo)
+            self.assertEqual(win.canvas.active_point_index, 10)
 
             # Navigate points -> updates canvas and loupe target
             win.select_next_point()
-            self.assertEqual(win.canvas.active_point_index, 1)
+            self.assertEqual(win.canvas.active_point_index, 11)
             win.select_previous_point()
-            self.assertEqual(win.canvas.active_point_index, 0)
+            self.assertEqual(win.canvas.active_point_index, 10)
 
             # Apply underwater filter via controls signal
             new_vf = VisualFilterSettings(deblue_degreen=0.5, contrast=1.2)
