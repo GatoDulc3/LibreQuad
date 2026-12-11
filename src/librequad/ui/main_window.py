@@ -32,6 +32,7 @@ from librequad.core.image_pipeline import (
 from librequad.core.models import (
     ActiveBounds,
     ExifMetadata,
+    LensCorrectionSettings,
     PerspectiveCalibration,
     QuadratAnnotation,
     SamplingMethod,
@@ -41,6 +42,7 @@ from librequad.core.models import (
     VisualFilterSettings,
 )
 from librequad.core.native_io import load_quadrat, write_native_quadrat
+from librequad.core.raw_and_lens import RAW_EXTENSIONS, undistort_rgb_image
 from librequad.core.sampling import (
     FixedPointMatrix,
     apply_sampling_to_quadrat,
@@ -56,6 +58,7 @@ from librequad.ui.dialogs.lab_dialogs import (
     InterObserverDialog,
     TimeSeriesDialog,
 )
+from librequad.ui.dialogs.lens_dialog import LensCorrectionDialog
 from librequad.ui.dialogs.sampling_dialog import SamplingDialog
 from librequad.ui.image_controls import ImageControlsPanel
 from librequad.ui.loupe_widget import LoupeWidget
@@ -70,7 +73,16 @@ from librequad.ui.qt_compat import (
 from librequad.ui.stats_preview import StatsPreviewDialog
 from librequad.ui.taxonomy_editor import TaxonomyEditorDialog
 
-_SUPPORTED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+_SUPPORTED_IMAGE_EXTS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".tif",
+    ".tiff",
+    ".bmp",
+    ".webp",
+    *RAW_EXTENSIONS,
+}
 _SUPPORTED_ANNOTATION_EXTS = {".cpc", ".json"}
 
 
@@ -148,6 +160,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.resize(1480, 900)
 
+        self._sensor_rgb: np.ndarray | None = None
         self._raw_rgb: np.ndarray | None = None
         self._unwarped_raw_rgb: np.ndarray | None = None
         self._filtered_rgb: np.ndarray | None = None
@@ -341,6 +354,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_calib_scale = QAction("", self)
         self._act_calib_scale.triggered.connect(self.start_scale_calibration_tool)
 
+        self._act_lens_corr = QAction("", self)
+        self._act_lens_corr.triggered.connect(self.open_lens_correction_dialog)
+
         self._act_persp_4pt = QAction("", self)
         self._act_persp_4pt.triggered.connect(self.start_perspective_4corner_tool)
 
@@ -364,6 +380,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_del_shape.triggered.connect(self.delete_selected_shape)
 
         self._menu_geom.addAction(self._act_calib_scale)
+        self._menu_geom.addAction(self._act_lens_corr)
         self._menu_geom.addAction(self._act_persp_4pt)
         self._menu_geom.addAction(self._act_restore_geom)
         self._menu_geom.addSeparator()
@@ -466,6 +483,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
         self._tb_scale = QAction("", self)
         self._tb_scale.triggered.connect(self.start_scale_calibration_tool)
+        self._tb_lens = QAction("", self)
+        self._tb_lens.triggered.connect(self.open_lens_correction_dialog)
         self._tb_persp = QAction("", self)
         self._tb_persp.triggered.connect(self.start_perspective_4corner_tool)
         self._tb_poly = QAction("", self)
@@ -510,6 +529,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         tb.addSeparator()
         for act in (
             self._tb_scale,
+            self._tb_lens,
             self._tb_persp,
             self._tb_poly,
             self._tb_free,
@@ -550,6 +570,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
         self._menu_geom.setTitle(tr("menu.geometry"))
         self._act_calib_scale.setText(tr("menu.calibrate_scale"))
+        self._act_lens_corr.setText(tr("menu.lens_correction"))
         self._act_persp_4pt.setText(tr("menu.perspective_4pt"))
         self._act_restore_geom.setText(tr("menu.restore_geom"))
         self._act_draw_poly.setText(tr("menu.draw_polygon"))
@@ -591,6 +612,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_100.setText(tr("toolbar.zoom_100"))
         self._tb_draw_bounds.setText(tr("toolbar.draw_bounds"))
         self._tb_scale.setText(tr("toolbar.scale"))
+        self._tb_lens.setText(tr("toolbar.lens"))
         self._tb_persp.setText(tr("toolbar.perspective"))
         self._tb_poly.setText(tr("toolbar.polygon"))
         self._tb_free.setText(tr("toolbar.freehand"))
@@ -753,6 +775,24 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     def start_scale_calibration_tool(self) -> None:
         self._canvas.set_tool_mode(CanvasToolMode.CALIBRATE_SCALE)
         self._lbl_status_main.setText(tr("geom.scale_hint"))
+
+    def apply_lens_correction(self, settings: LensCorrectionSettings) -> None:
+        """Apply non-destructive radial/tangential lens undistortion on the sensor image."""
+        if self._sensor_rgb is None or self._annotation is None:
+            return
+        self._annotation.lens_correction = settings
+        self._raw_rgb = undistort_rgb_image(self._sensor_rgb, settings)
+        self._unwarped_raw_rgb = None
+        self._filtered_rgb = apply_visual_filters(self._raw_rgb, self._annotation.visual_filters)
+        self._canvas.set_image_rgb(self._filtered_rgb, reset_view=False)
+        self._loupe.set_image_rgb(self._filtered_rgb)
+
+    def open_lens_correction_dialog(self) -> None:
+        if self._sensor_rgb is None or self._annotation is None:
+            return
+        dlg = LensCorrectionDialog(self._sensor_rgb, self._annotation.lens_correction, self)
+        if exec_qt(dlg) == int(qenum(QtWidgets.QDialog, "DialogCode", "Accepted")):
+            self.apply_lens_correction(dlg.current_settings())
 
     def apply_scale_calibration(
         self,
@@ -1330,7 +1370,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._on_point_selected(prv)
 
     def _set_loaded_quadrat(self, raw_rgb: np.ndarray, ann: QuadratAnnotation) -> None:
-        self._raw_rgb = raw_rgb
+        self._sensor_rgb = raw_rgb
+        self._raw_rgb = undistort_rgb_image(raw_rgb, ann.lens_correction)
         self._unwarped_raw_rgb = None
         self._annotation = ann
         recompute_all_shape_metrics(ann)
@@ -1338,7 +1379,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._controls.set_filter_settings(ann.visual_filters)
         self._controls.set_bounds_state(ann.active_bounds)
 
-        self._filtered_rgb = apply_visual_filters(raw_rgb, ann.visual_filters)
+        self._filtered_rgb = apply_visual_filters(self._raw_rgb, ann.visual_filters)
         self._canvas.set_image_rgb(self._filtered_rgb, reset_view=True)
 
         # Start on first unassigned point if any, else point 0

@@ -8,8 +8,8 @@
 ## Estado General
 
 - **Repositorio:** `/home/david_pc/Proyectos/LibreQuad`
-- **Fase Actual Siguiente:** **Fase 9 — Etapa Avanzada de Imagen: Formatos RAW Submarinos y Lentes Gran Angular / GoPro**
-- **Última actualización:** 2026-12-11 (Fase 8 completada y verificada — 80% del plan maestro completado)
+- **Fase Actual Siguiente:** **Fase 10 — Plugin Opcional de IA Local e Instaladores para Usuario Final (Sin Terminal)**
+- **Última actualización:** 2026-12-11 (Fase 9 completada y verificada — 90% del plan maestro completado)
 
 ## Checklist de Fases
 
@@ -23,8 +23,8 @@
 | **5** | Perspectiva 4 esquinas (homografía), escala y áreas/longitudes | `[x] Completada` | `29/29 OK` | `geometry.py`, polígonos/elipses/mano alzada/líneas (`5ec36e4`) |
 | **6** | Estadísticas (3 dominios), LibreOffice (`.ods`) y R (`vegan` biota + sustrato) | `[x] Completada` | `33/33 OK` | `stats.py`, `ods_exporter.py` (6 pestañas + Calc 26.2), `r_csv_exporter.py` (`ec99c6f`) |
 | **7** | Vista previa estadística, curva de acumulación y figuras PNG/PDF | `[x] Completada` | `36/36 OK` | `stats_preview.py` y `figure_exporter.py` 300 DPI (`09a1100`) |
-| **8** | QA/QC inter-observador (Kappa de Cohen) y series temporales `T0->T1` | `[x] Completada` | `38/38 OK` | `qaqc_timeseries.py`, `lab_dialogs.py` y exportaciones `.ods`/CSV |
-| **9** | Soporte RAW submarino (`.ORF`/`.DNG`/`.CR2`) y lentes GoPro | `[ ] Pendiente` | Pendiente | Revelado RAW no destructivo y corrección ojo de pez |
+| **8** | QA/QC inter-observador (Kappa de Cohen) y series temporales `T0->T1` | `[x] Completada` | `38/38 OK` | `qaqc_timeseries.py` y `lab_dialogs.py` (`b8ecce5`) |
+| **9** | Soporte RAW submarino (`.ORF`/`.DNG`/`.CR2`) y lentes GoPro | `[x] Completada` | `40/40 OK` | `raw_and_lens.py` (3 niveles RAW + Brown-Conrady) y `lens_dialog.py` |
 | **10** | Plugin opcional IA (`[ai]`) e instaladores (`.deb`, `.AppImage`, `Setup.exe`) | `[ ] Pendiente` | Pendiente | Instaladores doble clic sin Python + workflow GitHub Actions |
 
 ## Registro de Sesiones
@@ -38,3 +38,4 @@
 - **2026-12-11 (Fase 6):** Implementados `core/stats.py` (modelo de 3 dominios donde `Biota + Sustrato = 100%` del fondo válido excluyendo `TWS`, e índices $S$, Shannon $\ln/\log_2/\log_{10}$, Simpson $1-D$ y Pielou $J'$ calculados exclusivamente sobre especies vivas + Media/DE/EE por lote), `core/exporters/ods_exporter.py` (libro nativo OASIS `.ods` de 6 pestañas con estilos por dominio, fórmulas OpenFormula `of:=SUM/AVERAGE/STDEV` verificado contra LibreOffice Calc 26.2 real y botón de apertura directa en Calc) y `core/exporters/r_csv_exporter.py` (4 tablas CSV para `vegan`/`tidyverse` separando `community_matrix.csv` de `substrate_env_matrix.csv`, más `.xlsx` sin dependencias). Suite `unittest` acumulada 33/33 en verde.
 - **2026-12-11 (Fase 7):** Añadidas curvas Monte Carlo de estabilización por puntos y acumulación por cuadrantes (`specaccum` $S\pm\text{DE}$ y $H'\pm\text{DE}$ exclusivamente sobre biota) en `core/stats.py`, exportador de láminas científicas de 300 DPI (`PNG`, `TIFF`, `PDF`) con barra de escala métrica automática y leyenda lateral de 3 dominios en `core/exporters/figure_exporter.py`, y diálogo interactivo `ui/stats_preview.py` (`Ctrl+I` / `Ctrl+P`). Suite `unittest` acumulada 36/36 en verde.
 - **2026-12-11 (Fase 8):** Implementados `core/qaqc_timeseries.py` y `ui/dialogs/lab_dialogs.py` (menú **Laboratorio**): (1) QA/QC inter-observador con $\kappa$ de Cohen multinivel (especie, grupo funcional mayor y 3 dominios), F1/Dice por taxón, matriz de confusión y listado de discrepancias; y (2) Series temporales de cuadrantes permanentes (`T0 -> T1`) con emparejamiento independiente de resolución, matrices de transición de Markov (persistencia, reclutamiento `Sustrato -> Biota` y mortalidad `Biota -> Sustrato`), $\Delta$ cobertura (%) y $\Delta$ área planar (`cm²`), ambos exportables a LibreOffice Calc (`.ods`) y CSV para R. Suite `unittest` acumulada 38/38 en verde.
+- **2026-12-11 (Fase 9):** Implementados `core/raw_and_lens.py` (lector RAW resiliente de 3 niveles para `.ORF`, `.DNG`, `.CR2/.CR3`, `.NEF`, `.ARW`, `.RW2`, `.PEF` + revelado de TIFF científicos de 16 bits, y motor Brown-Conrady de corrección radial/tangencial de barril/cojín con perfiles GoPro Wide, GoPro Linear/Cúpula, Olympus TG-6/7 y Ojo de Pez húmedo) y `ui/dialogs/lens_dialog.py` con vista previa en tiempo real y grilla de referencia. Suite `unittest` acumulada 40/40 en verde sin warnings.

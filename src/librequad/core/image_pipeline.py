@@ -112,11 +112,24 @@ def extract_exif_metadata(image_path: str | Path) -> ExifMetadata:
 
 
 def load_rgb_image(image_path: str | Path) -> np.ndarray:
-    """Load an image file into a contiguous (H, W, 3) uint8 RGB NumPy array, honoring EXIF orientation."""
+    """Load standard or Camera RAW / 16-bit scientific image into an (H, W, 3) uint8 RGB array."""
     from PIL import ImageOps
 
-    with Image.open(image_path) as img:
+    from librequad.core.raw_and_lens import (
+        decode_raw_image,
+        develop_high_bit_array_to_uint8,
+        is_raw_extension,
+    )
+
+    file_path = Path(image_path)
+    if is_raw_extension(file_path):
+        return decode_raw_image(file_path)
+
+    with Image.open(file_path) as img:
         oriented = ImageOps.exif_transpose(img)
+        arr = np.asarray(oriented)
+        if arr.dtype in (np.uint16, np.int32, np.float32, np.float64) or oriented.mode.startswith("I"):
+            return develop_high_bit_array_to_uint8(arr, apply_srgb_gamma=True)
         rgb = oriented.convert("RGB")
         return np.ascontiguousarray(np.asarray(rgb, dtype=np.uint8))
 

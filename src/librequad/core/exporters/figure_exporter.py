@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from librequad.core.geometry import recompute_all_shape_metrics, shape_centroid_px
 from librequad.core.image_pipeline import apply_visual_filters, load_rgb_image
+from librequad.core.raw_and_lens import undistort_rgb_image
 from librequad.core.models import (
     EcologicalDomain,
     QuadratAnnotation,
@@ -72,7 +73,8 @@ def render_annotated_quadrat_plate(
         base_arr = apply_visual_filters(source_rgb, annotation.visual_filters)
     elif Path(annotation.image_path).is_file():
         raw = load_rgb_image(annotation.image_path)
-        base_arr = apply_visual_filters(raw, annotation.visual_filters)
+        undist = undistort_rgb_image(raw, annotation.lens_correction)
+        base_arr = apply_visual_filters(undist, annotation.visual_filters)
     else:
         w = max(200, annotation.image_width_px)
         h = max(200, annotation.image_height_px)
