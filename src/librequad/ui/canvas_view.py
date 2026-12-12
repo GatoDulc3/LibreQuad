@@ -40,6 +40,7 @@ class CanvasToolMode(str, Enum):
     DRAW_FREEHAND = "draw_freehand"
     DRAW_ELLIPSE = "draw_ellipse"
     DRAW_POLYLINE = "draw_polyline"
+    AI_CLICK_SEGMENT = "ai_click_segment"
 
 
 class QuadratCanvasView(QtWidgets.QGraphicsView):
@@ -52,6 +53,7 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
     scaleLineMeasured = Signal(object, object)  # (x1, y1), (x2, y2)
     perspectiveCornersPicked = Signal(object)  # list[(x, y)] of length 4
     shapeCreated = Signal(object, object)  # ShapeType, list[(x, y)]
+    aiSegmentClicked = Signal(float, float)  # seed_x_px, seed_y_px
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -475,6 +477,11 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
                 self.finish_active_drawing()
                 event.accept()
                 return
+
+        if self._tool_mode == CanvasToolMode.AI_CLICK_SEGMENT and event.button() == left_btn and self._img_w > 0:
+            self.aiSegmentClicked.emit(cx, cy)
+            event.accept()
+            return
 
         if self._tool_mode == CanvasToolMode.PICK_4_CORNERS and event.button() == left_btn:
             self._draft_vertices.append((cx, cy))

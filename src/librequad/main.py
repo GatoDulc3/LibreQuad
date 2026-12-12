@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 
 from librequad import __version__
@@ -14,6 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("path", nargs="?", default=None, help="Optional photoquadrat image, .cpc, .lquad.json, or folder")
     parser.add_argument("--version", action="version", version=f"LibreQuad {__version__}")
     parser.add_argument("--lang", choices=("es", "en"), default="es", help="UI language (es / en)")
+    parser.add_argument("--no-ai", action="store_true", help="Run strictly without loading the optional AI plugin")
     parser.add_argument("--info", action="store_true", help="Print core initialization status and exit without GUI")
     args = parser.parse_args(argv)
 
@@ -23,13 +25,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from librequad.ui.main_window import LibreQuadMainWindow
-    from librequad.ui.qt_compat import QtWidgets, exec_qt
+    from librequad.ui.qt_compat import QtGui, QtWidgets, exec_qt
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     app.setApplicationName("LibreQuad")
     app.setApplicationVersion(__version__)
 
-    win = LibreQuadMainWindow(initial_path=args.path)
+    for icon_cand in (
+        Path(__file__).resolve().parent / "icons" / "librequad.svg",
+        Path(__file__).resolve().parents[2] / "packaging" / "icons" / "librequad.svg",
+        Path("/usr/share/icons/hicolor/scalable/apps/librequad.svg"),
+    ):
+        if icon_cand.is_file():
+            app.setWindowIcon(QtGui.QIcon(str(icon_cand)))
+            break
+
+    win = LibreQuadMainWindow(initial_path=args.path, enable_ai_plugin=not args.no_ai)
     win.show()
     return exec_qt(app)
 

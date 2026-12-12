@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="oceanBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B2545"/>
+      <stop offset="55%" stop-color="#134074"/>
+      <stop offset="100%" stop-color="#0D6E8A"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded ocean card -->
+  <rect x="12" y="12" width="232" height="232" rx="44" fill="url(#oceanBg)" stroke="#00E5FF" stroke-width="6"/>
+
+  <!-- Physical photoquadrat PVC frame -->
+  <rect x="40" y="40" width="176" height="176" rx="10" fill="none" stroke="#E0FBFC" stroke-width="8"/>
+
+  <!-- Virtual 3x3 sampling grid -->
+  <g stroke="#00E5FF" stroke-width="2.5" stroke-dasharray="6 5" opacity="0.65">
+    <line x1="98.6" y1="44" x2="98.6" y2="212"/>
+    <line x1="157.3" y1="44" x2="157.3" y2="212"/>
+    <line x1="44" y1="98.6" x2="212" y2="98.6"/>
+    <line x1="44" y1="157.3" x2="212" y2="157.3"/>
+  </g>
+
+  <!-- Planar benthic colony polygon (Biotic emerald) -->
+  <polygon points="62,152 84,124 122,130 132,164 106,192 68,184"
+           fill="#06D6A0" fill-opacity="0.38" stroke="#06D6A0" stroke-width="4"/>
+
+  <!-- Point 1: Biotic coral/macroalgae point -->
+  <g stroke="#06D6A0" stroke-width="4" stroke-linecap="round">
+    <line x1="76" y1="74" x2="96" y2="74"/>
+    <line x1="86" y1="64" x2="86" y2="84"/>
+  </g>
+
+  <!-- Point 2: Substrate habitat point (Amber) -->
+  <g stroke="#FFD166" stroke-width="4" stroke-linecap="round">
+    <line x1="168" y1="172" x2="188" y2="172"/>
+    <line x1="178" y1="162" x2="178" y2="182"/>
+  </g>
+
+  <!-- Active Loupe Target Ring + Crosshair (Crimson/White) -->
+  <circle cx="164" cy="88" r="24" fill="#FF3366" fill-opacity="0.18" stroke="#FF3366" stroke-width="5"/>
+  <g stroke="#FFFFFF" stroke-width="4" stroke-linecap="round">
+    <line x1="149" y1="88" x2="179" y2="88"/>
+    <line x1="164" y1="73" x2="164" y2="103"/>
+  </g>
+</svg>

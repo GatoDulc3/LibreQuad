@@ -8,8 +8,8 @@
 ## Estado General
 
 - **Repositorio:** `/home/david_pc/Proyectos/LibreQuad`
-- **Fase Actual Siguiente:** **Fase 10 — Plugin Opcional de IA Local e Instaladores para Usuario Final (Sin Terminal)**
-- **Última actualización:** 2026-12-11 (Fase 9 completada y verificada — 90% del plan maestro completado)
+- **Fase Actual Siguiente:** **Proyecto Completado al 100% (Fases 0 a 10 finalizadas y verificadas)**
+- **Última actualización:** 2026-12-12 (Fase 10 completada y verificada — 100% del plan maestro completado, `45/45` tests en verde)
 
 ## Checklist de Fases
 
@@ -24,8 +24,8 @@
 | **6** | Estadísticas (3 dominios), LibreOffice (`.ods`) y R (`vegan` biota + sustrato) | `[x] Completada` | `33/33 OK` | `stats.py`, `ods_exporter.py` (6 pestañas + Calc 26.2), `r_csv_exporter.py` (`ec99c6f`) |
 | **7** | Vista previa estadística, curva de acumulación y figuras PNG/PDF | `[x] Completada` | `36/36 OK` | `stats_preview.py` y `figure_exporter.py` 300 DPI (`09a1100`) |
 | **8** | QA/QC inter-observador (Kappa de Cohen) y series temporales `T0->T1` | `[x] Completada` | `38/38 OK` | `qaqc_timeseries.py` y `lab_dialogs.py` (`b8ecce5`) |
-| **9** | Soporte RAW submarino (`.ORF`/`.DNG`/`.CR2`) y lentes GoPro | `[x] Completada` | `40/40 OK` | `raw_and_lens.py` (3 niveles RAW + Brown-Conrady) y `lens_dialog.py` |
-| **10** | Plugin opcional IA (`[ai]`) e instaladores (`.deb`, `.AppImage`, `Setup.exe`) | `[ ] Pendiente` | Pendiente | Instaladores doble clic sin Python + workflow GitHub Actions |
+| **9** | Soporte RAW submarino (`.ORF`/`.DNG`/`.CR2`) y lentes GoPro | `[x] Completada` | `40/40 OK` | `raw_and_lens.py` (3 niveles RAW + Brown-Conrady) y `lens_dialog.py` (`e26fbe4`) |
+| **10** | Plugin opcional IA (`[ai]`) e instaladores (`.deb`, `.AppImage`, `Setup.exe`) | `[x] Completada` | `45/45 OK` | `plugins/ai_assistant.py`, `ai_dialog.py`, `.deb`/`.AppImage`/`Inno Setup`/`.dmg`, CI y manual bilingüe |
 
 ## Registro de Sesiones
 
@@ -39,3 +39,4 @@
 - **2026-12-11 (Fase 7):** Añadidas curvas Monte Carlo de estabilización por puntos y acumulación por cuadrantes (`specaccum` $S\pm\text{DE}$ y $H'\pm\text{DE}$ exclusivamente sobre biota) en `core/stats.py`, exportador de láminas científicas de 300 DPI (`PNG`, `TIFF`, `PDF`) con barra de escala métrica automática y leyenda lateral de 3 dominios en `core/exporters/figure_exporter.py`, y diálogo interactivo `ui/stats_preview.py` (`Ctrl+I` / `Ctrl+P`). Suite `unittest` acumulada 36/36 en verde.
 - **2026-12-11 (Fase 8):** Implementados `core/qaqc_timeseries.py` y `ui/dialogs/lab_dialogs.py` (menú **Laboratorio**): (1) QA/QC inter-observador con $\kappa$ de Cohen multinivel (especie, grupo funcional mayor y 3 dominios), F1/Dice por taxón, matriz de confusión y listado de discrepancias; y (2) Series temporales de cuadrantes permanentes (`T0 -> T1`) con emparejamiento independiente de resolución, matrices de transición de Markov (persistencia, reclutamiento `Sustrato -> Biota` y mortalidad `Biota -> Sustrato`), $\Delta$ cobertura (%) y $\Delta$ área planar (`cm²`), ambos exportables a LibreOffice Calc (`.ods`) y CSV para R. Suite `unittest` acumulada 38/38 en verde.
 - **2026-12-11 (Fase 9):** Implementados `core/raw_and_lens.py` (lector RAW resiliente de 3 niveles para `.ORF`, `.DNG`, `.CR2/.CR3`, `.NEF`, `.ARW`, `.RW2`, `.PEF` + revelado de TIFF científicos de 16 bits, y motor Brown-Conrady de corrección radial/tangencial de barril/cojín con perfiles GoPro Wide, GoPro Linear/Cúpula, Olympus TG-6/7 y Ojo de Pez húmedo) y `ui/dialogs/lens_dialog.py` con vista previa en tiempo real y grilla de referencia. Suite `unittest` acumulada 40/40 en verde sin warnings.
+- **2026-12-12 (Fase 10 — Cierre del Plan Maestro):** Completado e integrado el plugin desacoplado de IA local (`plugins/base.py`, `plugins/ai_assistant.py` con soporte `scikit-learn ExtraTrees [ai]`, gancho opcional `onnxruntime` y fallback autónomo `NumPy kNN` con kernel inverso-gaussiano calibrado + trazador de colonias planares con 1 clic en <10 ms), diálogo bilingüe `ui/dialogs/ai_dialog.py` (`Ctrl+Shift+A`), herramienta interactiva de lienzo `CanvasToolMode.AI_CLICK_SEGMENT` (`Ctrl+Alt+A`) y modo base `--no-ai` verificado al 100% sin plugin. Añadida infraestructura completa de empaquetado sin terminal: ícono vectorial `packaging/icons/librequad.svg`, asociación MIME `.cpc`/`.lquad.json`/`.lqproj` y lanzador `.desktop`, generadores Linux probados en Ubuntu (`dist/librequad_0.1.0_all.deb` y `dist/LibreQuad-0.1.0-x86_64.AppImage`), especificación multiplataforma PyInstaller (`packaging/pyinstaller/librequad.spec`), instalador gráfico Windows Inno Setup (`packaging/windows/LibreQuad.iss` + `build_windows.ps1`), empaquetador macOS `.dmg` (`packaging/macos/build_dmg.sh`), pipeline multi-OS GitHub Actions (`.github/workflows/build-installers.yml`) y Manual Rápido de Usuario Bilingüe (`docs/USER_MANUAL.md`). Suite `unittest` acumulada **45/45 en verde**.

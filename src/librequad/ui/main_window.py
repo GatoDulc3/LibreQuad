@@ -34,6 +34,7 @@ from librequad.core.models import (
     ExifMetadata,
     LensCorrectionSettings,
     PerspectiveCalibration,
+    PointAnnotation,
     QuadratAnnotation,
     SamplingMethod,
     ShapeAnnotation,
@@ -52,6 +53,8 @@ from librequad.core.stats import BatchStats, analyze_batch
 from librequad.core.taxonomy_io import load_taxonomy
 from librequad.core.templates import create_template_catalog
 from librequad.i18n import get_i18n, get_language, set_language, tr
+from librequad.plugins import load_ai_assistant_plugin
+from librequad.plugins.base import TrainingSummary
 from librequad.ui.canvas_view import CanvasToolMode, QuadratCanvasView
 from librequad.ui.code_assigner import CodeAssignerPanel
 from librequad.ui.dialogs.lab_dialogs import (
@@ -156,7 +159,12 @@ def build_synthetic_underwater_demo() -> tuple[np.ndarray, QuadratAnnotation, Ta
 class LibreQuadMainWindow(QtWidgets.QMainWindow):
     """Main desktop window integrating Batch Explorer, Fast Code Assigner, Canvas, Loupe, and Filters."""
 
-    def __init__(self, initial_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        initial_path: str | Path | None = None,
+        *,
+        enable_ai_plugin: bool = True,
+    ) -> None:
         super().__init__()
         self.resize(1480, 900)
 
@@ -169,6 +177,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._taxonomy: TaxonomyCatalog = create_template_catalog("rocky_intertidal", lang=get_language())
         self._folder_paths: list[Path] = []
         self._undo_stack: list[tuple[int, str, list[str]]] = []
+        self._ai_assistant = load_ai_assistant_plugin() if enable_ai_plugin else None
+        self._ai_seg_tolerance: float = 30.0
+        self._ai_seg_max_radius: int = 260
 
         self._build_ui()
         self._unsub_i18n = get_i18n().subscribe(lambda _: self.retranslate_ui())
@@ -201,6 +212,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._canvas.scaleLineMeasured.connect(self._on_scale_line_measured)
         self._canvas.perspectiveCornersPicked.connect(self._on_perspective_corners_picked)
         self._canvas.shapeCreated.connect(self._on_shape_created_on_canvas)
+        self._canvas.aiSegmentClicked.connect(self._on_ai_segment_clicked)
         self.setCentralWidget(self._canvas)
 
         # Left Top Dock: Folder / Batch explorer
@@ -391,7 +403,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_geom.addSeparator()
         self._menu_geom.addAction(self._act_del_shape)
 
-        # 2c. Scientific Laboratory Menu (QA/QC & Time-Series)
+        # 2c. Scientific Laboratory Menu (QA/QC, Time-Series & Optional Local AI)
         self._menu_lab = menubar.addMenu("")
         self._act_qaqc = QAction("", self)
         self._act_qaqc.triggered.connect(self.open_inter_observer_dialog)
@@ -399,8 +411,26 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_timeseries = QAction("", self)
         self._act_timeseries.triggered.connect(self.open_timeseries_dialog)
 
+        self._act_ai_assistant = QAction("", self)
+        self._act_ai_assistant.setShortcut(QtGui.QKeySequence("Ctrl+Shift+A"))
+        self._act_ai_assistant.triggered.connect(self.open_ai_assistant_dialog)
+
+        self._act_ai_segment = QAction("", self)
+        self._act_ai_segment.setShortcut(QtGui.QKeySequence("Ctrl+Alt+A"))
+        self._act_ai_segment.triggered.connect(lambda: self.start_ai_click_segmentation_tool())
+
+        has_ai = self._ai_assistant is not None
+        self._act_ai_assistant.setEnabled(has_ai)
+        self._act_ai_assistant.setVisible(has_ai)
+        self._act_ai_segment.setEnabled(has_ai)
+        self._act_ai_segment.setVisible(has_ai)
+
         self._menu_lab.addAction(self._act_qaqc)
         self._menu_lab.addAction(self._act_timeseries)
+        if has_ai:
+            self._menu_lab.addSeparator()
+            self._menu_lab.addAction(self._act_ai_assistant)
+            self._menu_lab.addAction(self._act_ai_segment)
 
         # 3. View Menu
         self._menu_view = menubar.addMenu("")
@@ -495,6 +525,14 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_ellipse.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_ELLIPSE))
         self._tb_line = QAction("", self)
         self._tb_line.triggered.connect(lambda: self._activate_shape_tool(CanvasToolMode.DRAW_POLYLINE))
+        self._tb_ai = QAction("", self)
+        self._tb_ai.triggered.connect(self.open_ai_assistant_dialog)
+        self._tb_ai_seg = QAction("", self)
+        self._tb_ai_seg.triggered.connect(lambda: self.start_ai_click_segmentation_tool())
+        self._tb_ai.setEnabled(has_ai)
+        self._tb_ai.setVisible(has_ai)
+        self._tb_ai_seg.setEnabled(has_ai)
+        self._tb_ai_seg.setVisible(has_ai)
 
         self._tb_prev_pt = QAction("", self)
         self._tb_prev_pt.setShortcut(QtGui.QKeySequence("PgUp"))
@@ -535,6 +573,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             self._tb_free,
             self._tb_ellipse,
             self._tb_line,
+            self._tb_ai,
+            self._tb_ai_seg,
         ):
             tb.addAction(act)
         tb.addSeparator()
@@ -582,6 +622,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_lab.setTitle(tr("menu.lab"))
         self._act_qaqc.setText(tr("menu.qaqc_kappa"))
         self._act_timeseries.setText(tr("menu.timeseries"))
+        self._act_ai_assistant.setText(tr("menu.ai_assistant"))
+        self._act_ai_segment.setText(tr("menu.ai_click_segment"))
 
         self._menu_view.setTitle(tr("menu.view"))
         self._act_zoom_in.setText(tr("menu.zoom_in"))
@@ -618,6 +660,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_free.setText(tr("toolbar.freehand"))
         self._tb_ellipse.setText(tr("toolbar.ellipse"))
         self._tb_line.setText(tr("toolbar.polyline"))
+        self._tb_ai.setText(tr("toolbar.ai_assistant"))
+        self._tb_ai_seg.setText(tr("toolbar.ai_segment"))
         self._tb_prev_pt.setText(tr("toolbar.prev_point"))
         self._tb_next_pt.setText(tr("toolbar.next_point"))
 
@@ -654,6 +698,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     @property
     def assigner(self) -> CodeAssignerPanel:
         return self._assigner
+
+    @property
+    def ai_assistant(self):
+        return self._ai_assistant
 
     def set_taxonomy_catalog(self, catalog: TaxonomyCatalog) -> None:
         self._taxonomy = catalog
@@ -1163,6 +1211,147 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         dlg = TimeSeriesDialog(self._taxonomy, self)
         exec_qt(dlg)
 
+    def collect_batch_training_pairs(self) -> list[tuple[QuadratAnnotation, np.ndarray]]:
+        """Collect `(QuadratAnnotation, rgb)` pairs across the open batch folder (or active quadrat)."""
+        if self._annotation is None or self._raw_rgb is None:
+            return []
+        anns = self.collect_batch_annotations()
+        pairs: list[tuple[QuadratAnnotation, np.ndarray]] = []
+        for ann in anns:
+            if ann is self._annotation:
+                pairs.append((ann, self._raw_rgb))
+                continue
+            img_p = Path(ann.image_path)
+            if img_p.is_file():
+                try:
+                    rgb = undistort_rgb_image(load_rgb_image(img_p), ann.lens_correction)
+                    pairs.append((ann, rgb))
+                except Exception:
+                    continue
+        return pairs
+
+    def train_ai_from_current_batch(self) -> TrainingSummary:
+        if self._ai_assistant is None:
+            raise RuntimeError("Local AI Assistant plugin is disabled.")
+        pairs = self.collect_batch_training_pairs()
+        summary = self._ai_assistant.train_from_quadrats(pairs)
+        self._lbl_status_main.setText(
+            tr(
+                "ai.trained_status",
+                backend=summary.backend_name,
+                samples=summary.sample_count,
+                classes=summary.class_count,
+                acc=f"{summary.leave_one_out_accuracy * 100.0:.1f}",
+            )
+        )
+        return summary
+
+    def auto_classify_points_with_ai(
+        self,
+        *,
+        min_confidence: float = 0.65,
+        overwrite_existing: bool = False,
+    ) -> int:
+        if self._ai_assistant is None:
+            raise RuntimeError("Local AI Assistant plugin is disabled.")
+        if self._annotation is None or self._raw_rgb is None:
+            return 0
+
+        filled = self._ai_assistant.auto_fill_unassigned_points(
+            self._annotation,
+            self._raw_rgb,
+            min_confidence=min_confidence,
+            overwrite_existing=overwrite_existing,
+        )
+        active_idx = self._canvas.active_point_index
+        self._canvas.set_annotations(
+            self._annotation.active_bounds,
+            self._annotation.points,
+            active_point_idx=active_idx,
+            shapes=self._annotation.shapes,
+            active_shape_idx=self._canvas.active_shape_index,
+        )
+        self._on_point_selected(active_idx)
+        self._refresh_metadata_and_status()
+        self._lbl_status_main.setText(
+            tr("ai.autofilled_status", filled=filled, conf=f"{min_confidence * 100.0:.0f}")
+        )
+        return filled
+
+    def start_ai_click_segmentation_tool(
+        self,
+        *,
+        tolerance: float | None = None,
+        max_radius_px: int | None = None,
+    ) -> None:
+        if self._ai_assistant is None:
+            return
+        if tolerance is not None:
+            self._ai_seg_tolerance = float(tolerance)
+        if max_radius_px is not None:
+            self._ai_seg_max_radius = int(max_radius_px)
+        self._canvas.set_tool_mode(CanvasToolMode.AI_CLICK_SEGMENT)
+        self._lbl_status_main.setText(tr("ai.click_segment_hint"))
+
+    def segment_colony_at_click(
+        self,
+        x_px: float,
+        y_px: float,
+        *,
+        tolerance: float | None = None,
+        max_radius_px: int | None = None,
+    ) -> ShapeAnnotation:
+        if self._ai_assistant is None:
+            raise RuntimeError("Local AI Assistant plugin is disabled.")
+        if self._annotation is None or self._raw_rgb is None:
+            raise ValueError("No active quadrat loaded.")
+
+        tol = self._ai_seg_tolerance if tolerance is None else float(tolerance)
+        rad = self._ai_seg_max_radius if max_radius_px is None else int(max_radius_px)
+        vertices = self._ai_assistant.segment_patch_at_click(
+            self._raw_rgb,
+            x_px,
+            y_px,
+            tolerance=tol,
+            max_radius_px=rad,
+        )
+
+        predicted_code = ""
+        if self._ai_assistant.is_trained:
+            probe = PointAnnotation(id=0, label="AI", x_px=x_px, y_px=y_px)
+            sugs = self._ai_assistant.suggest_point_codes(self._raw_rgb, [probe])
+            if sugs and sugs[0].confidence >= 0.50:
+                predicted_code = sugs[0].suggested_code
+
+        shp = self.add_shape_annotation(ShapeType.POLYGON, vertices, code=predicted_code)
+        self._lbl_status_main.setText(
+            tr("ai.segmented_status", verts=len(vertices), code=shp.code or "—")
+        )
+        return shp
+
+    def open_ai_assistant_dialog(self) -> None:
+        if self._ai_assistant is None:
+            return
+        from librequad.ui.dialogs.ai_dialog import AIAssistantDialog
+
+        dlg = AIAssistantDialog(
+            self._ai_assistant,
+            self._annotation,
+            self._raw_rgb,
+            self.collect_batch_training_pairs,
+            self._taxonomy,
+            initial_tolerance=self._ai_seg_tolerance,
+            initial_max_radius=self._ai_seg_max_radius,
+            parent=self,
+        )
+        dlg.autoFillRequested.connect(
+            lambda conf, ow: self.auto_classify_points_with_ai(min_confidence=conf, overwrite_existing=ow)
+        )
+        dlg.activateClickSegmentRequested.connect(
+            lambda tol, rad: self.start_ai_click_segmentation_tool(tolerance=tol, max_radius_px=rad)
+        )
+        exec_qt(dlg)
+
     def save_current_as_fixed_matrix(self, path: str | Path) -> Path:
         if self._annotation is None or not self._annotation.points:
             raise ValueError("Active quadrat has no points to save as a fixed matrix.")
@@ -1549,6 +1738,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         vertices_px: list[tuple[float, float]],
     ) -> None:
         self.add_shape_annotation(shape_type, vertices_px)
+
+    def _on_ai_segment_clicked(self, x_px: float, y_px: float) -> None:
+        if self._ai_assistant is not None and self._annotation is not None:
+            self.segment_colony_at_click(x_px, y_px)
 
     def _on_canvas_cursor_moved(self, x_px: float, y_px: float, zoom_pct: float) -> None:
         self._lbl_status_coords.setText(

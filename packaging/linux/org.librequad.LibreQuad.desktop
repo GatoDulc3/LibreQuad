@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LibreQuad
+GenericName=Benthic Photoquadrat Ecological Analyzer
+GenericName[es]=Analizador Ecológico de Fotocuadrantes Bentónicos
+Comment=Free/Libre photoquadrat point-count & planar area analyzer compatible with CPCe (.cpc/.txt), LibreOffice Calc (.ods), and R (vegan)
+Comment[es]=Software libre de fotocuadrantes compatible con CPCe (.cpc/.txt), LibreOffice Calc (.ods) y R (vegan)
+Exec=librequad %F
+Icon=librequad
+Terminal=false
+StartupNotify=true
+StartupWMClass=LibreQuad
+Categories=Science;Biology;Education;Graphics;DataVisualization;
+MimeType=application/x-cpce-quadrat;application/x-librequad;application/x-librequad-project;
+Keywords=CPCe;coral;benthic;quadrat;ecology;marine;intertidal;vegan;ods;
+Keywords[es]=CPCe;coral;bentonico;cuadrante;ecologia;marino;intermareal;vegan;ods;
