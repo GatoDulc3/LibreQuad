@@ -30,7 +30,7 @@ def _to_portable_path(target_path: str, anchor_dir: Path | None) -> str:
     try:
         t_path = Path(target_path)
         if t_path.is_absolute():
-            rel = os.path.relpath(t_path, anchor_dir)
+            rel = os.path.relpath(t_path.resolve(), anchor_dir.resolve())
             if not rel.startswith(".."):
                 return Path(rel).as_posix()
     except (OSError, ValueError):
