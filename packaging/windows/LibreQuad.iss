@@ -6,7 +6,7 @@
 #endif
 #define MyAppName "LibreQuad"
 #define MyAppPublisher "LibreQuad Contributors (GNU GPLv3)"
-#define MyAppURL "https://github.com/librequad/LibreQuad"
+#define MyAppURL "https://github.com/GatoDulc3/LibreQuad"
 #define MyAppExeName "LibreQuad.exe"
 
 [Setup]

@@ -3,7 +3,12 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="${LIBREQUAD_VERSION:-$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$REPO_ROOT/pyproject.toml').read_text())['project']['version'])")}"
+if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    PY_BIN="$REPO_ROOT/.venv/bin/python"
+else
+    PY_BIN="$(command -v python3 || command -v python)"
+fi
+VERSION="${LIBREQUAD_VERSION:-$("$PY_BIN" -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$REPO_ROOT/pyproject.toml').read_text())['project']['version'])")}"
 PKG_NAME="librequad"
 ARCH="all"
 STAGE_DIR="$REPO_ROOT/build/deb_stage/${PKG_NAME}_${VERSION}_${ARCH}"
@@ -50,7 +55,7 @@ cp "$REPO_ROOT/packaging/icons/librequad.svg" \
 chmod 0644 "$STAGE_DIR/usr/share/icons/hicolor/scalable/apps/librequad.svg"
 
 # Generate 256x256 PNG fallback icon via Pillow
-PYTHONPATH="$REPO_ROOT/src" "$REPO_ROOT/.venv/bin/python" - "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps/librequad.png" <<'PYEOF'
+PYTHONPATH="$REPO_ROOT/src" "$PY_BIN" - "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps/librequad.png" <<'PYEOF'
 import sys
 from PIL import Image, ImageDraw
 
@@ -90,7 +95,7 @@ Installed-Size: ${INSTALLED_KB}
 Depends: python3 (>= 3.11), python3-numpy, python3-pil, python3-pyside6.qtwidgets | python3-pyqt6 | python3-pyqt5
 Recommends: python3-odf, python3-sklearn, libreoffice-calc
 Maintainer: LibreQuad Contributors <opensource@librequad.org>
-Homepage: https://github.com/librequad/LibreQuad
+Homepage: https://github.com/GatoDulc3/LibreQuad
 Description: Free/Libre benthic photoquadrat ecological analysis software
  LibreQuad is a modern, 100% offline desktop replacement for CPCe (Coral Point
  Count with Excel extensions) under GNU GPLv3. It provides bidirectional .cpc

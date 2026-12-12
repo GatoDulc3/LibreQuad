@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -252,6 +253,9 @@ class TestPhase10AIAndPackaging(unittest.TestCase):
         ]
         for path in required_files:
             self.assertTrue(path.is_file(), f"Missing Phase 10 packaging/documentation asset: {path}")
+
+        if not sys.platform.startswith("linux") or shutil.which("dpkg-deb") is None:
+            return
 
         deb_path = REPO_ROOT / "dist" / "librequad_0.1.0_all.deb"
         if not deb_path.is_file():

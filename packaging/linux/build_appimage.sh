@@ -4,7 +4,12 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="${LIBREQUAD_VERSION:-$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$REPO_ROOT/pyproject.toml').read_text())['project']['version'])")}"
+if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    PY_BIN="$REPO_ROOT/.venv/bin/python"
+else
+    PY_BIN="$(command -v python3 || command -v python)"
+fi
+VERSION="${LIBREQUAD_VERSION:-$("$PY_BIN" -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$REPO_ROOT/pyproject.toml').read_text())['project']['version'])")}"
 ARCH="$(uname -m)"
 APPDIR="$REPO_ROOT/build/LibreQuad.AppDir"
 OUT_DIR="$REPO_ROOT/dist"
@@ -20,9 +25,9 @@ mkdir -p \
     "$OUT_DIR"
 
 # 1. If PyInstaller is available, bundle frozen standalone runtime; else bundle portable application package
-if "$REPO_ROOT/.venv/bin/python" -c "import PyInstaller" >/dev/null 2>&1; then
+if "$PY_BIN" -c "import PyInstaller" >/dev/null 2>&1; then
     echo "PyInstaller detected — freezing standalone Linux binary into AppDir..."
-    "$REPO_ROOT/.venv/bin/python" -m PyInstaller \
+    "$PY_BIN" -m PyInstaller \
         --noconfirm --clean \
         --distpath "$REPO_ROOT/build/pyi_dist" \
         --workpath "$REPO_ROOT/build/pyi_work" \
