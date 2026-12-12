@@ -60,25 +60,25 @@ def _extract_legacy_segments(raw_path: str) -> list[str]:
 def _match_case_insensitive_subpath(root: Path, segments: list[str]) -> Path | None:
     if not root.is_dir() or not segments:
         return None
-    current = root
+    current = root.resolve()
     for seg in segments:
-        direct = current / seg
-        if direct.exists():
-            current = direct
-            continue
         seg_lower = seg.lower()
-        matched: Path | None = None
+        exact_match: Path | None = None
+        ci_match: Path | None = None
         try:
             for child in current.iterdir():
-                if child.name.lower() == seg_lower:
-                    matched = child
+                if child.name == seg:
+                    exact_match = child
                     break
+                if ci_match is None and child.name.lower() == seg_lower:
+                    ci_match = child
         except OSError:
             return None
-        if matched is None:
+        chosen = exact_match or ci_match
+        if chosen is None:
             return None
-        current = matched
-    return current if current.is_file() else None
+        current = chosen
+    return current.resolve() if current.is_file() else None
 
 
 def resolve_legacy_media_path(
