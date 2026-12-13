@@ -93,21 +93,21 @@ El núcleo de LibreQuad funciona al 100 % solo con `PySide6` (o `PyQt6`/`PyQt5`)
 
 Al abrir LibreQuad (si no pasas ningún archivo, se carga automáticamente un **Cuadrante Submarino Demo** interactivo listo para practicar), la ventana se organiza en **5 zonas acoplables**:
 
-1. **Barra Superior de Menús y Barra de Herramientas Rápida:**
-   - **Menú `Archivo`:** Abrir imagen/anotación (`Ctrl+O`), Abrir carpeta de cuadrantes (`Ctrl+Shift+O`), Cargar Demo, Guardar `.lquad.json` (`Ctrl+S`), Exportar CPCe `.cpc` (`Ctrl+Shift+S`), Exportar LibreOffice Calc `.ods` (`Ctrl+E`), Exportar y Abrir directo en Calc (`Ctrl+Alt+E`), Exportar matrices R `vegan` (`Ctrl+Shift+E`), Exportar Excel `.xlsx`, Vista previa estadística (`Ctrl+I`), Exportar lámina 300 DPI (`Ctrl+P`) y Salir (`Ctrl+Q`).
-   - **Menú `Muestreo y Códigos`:** Generar/superponer puntos (`Ctrl+G`), Guardar puntos actuales como matriz fija (`.lqmatrix.json`), Editor y Plantillas de Códigos (`Ctrl+T`), Cargar archivo `.txt`/`.lqcodes.json` y Deshacer asignación (`Ctrl+Z`).
-   - **Menú `Geometría y Áreas`:** Calibrar escala con regla (`cm`), Corrección de lente GoPro/cúpula, Enderezar perspectiva (4 esquinas), Restaurar geometría original, Dibujar Polígono, Mano alzada, Elipse/Círculo, Medir Longitud/Diámetro y Eliminar figura seleccionada (`Supr`/`Delete`).
-   - **Menú `Laboratorio`:** Control de calidad inter-observador (Kappa de Cohen), Seguimiento temporal de parcelas permanentes (`T0 → T1`), Asistente Local de IA (`Ctrl+Shift+A`) y Trazado 1-Clic de colonias (`Ctrl+Alt+A`).
-   - **Menú `Vista` e `Idioma`:** Acercar (`Ctrl++`), Alejar (`Ctrl+-`), Ajustar a ventana (`Ctrl+0`), Tamaño real 100 % (`Ctrl+1`), Mostrar/Ocultar borde y grilla, y selector instantáneo **Español (ES) / English (EN)** (también disponible en el desplegable derecho de la barra superior; traduce toda la ventana en caliente sin reiniciar ni perder cambios).
-2. **Panel Superior Izquierdo — `Lote / Carpeta de Cuadrantes`:**
-   - Lista todos los fotocuadrantes e imágenes de la carpeta abierta (`Ctrl+Shift+O`). Haz clic en cualquier fila (o usa flechas arriba/abajo en la lista) para cambiar de cuadrante instantáneamente.
-3. **Panel Inferior Izquierdo — `Asignación Rápida de Códigos (3 Dominios)`:**
-   - Contiene el buscador difuso instantáneo (`Ctrl+K` / `/`), botón `Limpiar punto`, opciones `Auto-avanzar al siguiente punto` y `Centrar vista al avanzar`, árbol taxonómico con colores y etiquetas `BIOTA` / `SUSTRATO` / `TWS`, casillas de **Notas del punto activo** y el contador en tiempo real `Progreso: asignados/total | Biota · Sustrato · TWS`.
+1. **Barra Superior de Menús y Barra de Herramientas Agrupada:**
+   - **Menú `Archivo` y Grupo `Exportar ▾`:** Abrir imagen/anotación (`Ctrl+O`), Abrir carpeta de cuadrantes (`Ctrl+Shift+O`), submenú **`Abrir recientes ▸`**, Cargar Demo, Guardar `.lquad.json` (`Ctrl+S`), **`Autoguardar al cambiar de cuadrante en lote`**, Exportar CPCe `.cpc` (`Ctrl+Shift+S`), Exportar LibreOffice Calc `.ods` (`Ctrl+E` / `Ctrl+Alt+E`), Exportar matrices R `vegan` (`Ctrl+Shift+E`), Exportar Excel `.xlsx`, Vista previa estadística (`Ctrl+I`), Exportar lámina 300 DPI (`Ctrl+P`) y Salir (`Ctrl+Q`). También puedes **arrastrar y soltar (Drag & Drop)** fotos, carpetas, `.cpc`, `.lquad.json` o catálogos `.txt` directamente sobre la ventana.
+   - **Menú `Muestreo y Códigos`:** Generar/superponer puntos (`Ctrl+G`), Guardar puntos actuales como matriz fija (`.lqmatrix.json`), Editor y Plantillas de Códigos (`Ctrl+T`), Cargar archivo `.txt`/`.lqcodes.json`, **Deshacer (`Ctrl+Z`)** y **Rehacer (`Ctrl+Shift+Z` / `Ctrl+Y`)** (hasta 60 pasos para puntos, notas, figuras, vértices, márgenes e IA).
+   - **Menú `Geometría y Áreas` (`Calibrar ▾` / `Áreas ▾`):** Calibrar escala con regla (`cm`), Corrección de lente GoPro/cúpula, Enderezar perspectiva (4 esquinas), Restaurar geometría original, Dibujar Polígono, Mano alzada, Elipse/Círculo, Medir Longitud/Diámetro y Eliminar figura seleccionada (`Supr`/`Delete`).
+   - **Menú `Laboratorio` (`IA ▾`):** Control de calidad inter-observador (Kappa de Cohen), Seguimiento temporal de parcelas permanentes (`T0 → T1`), Asistente Local de IA (`Ctrl+Shift+A`) y Trazado 1-Clic de colonias (`Ctrl+Alt+A`).
+   - **Menú `Vista`, Tema (`☀/🌙`) e `Idioma`:** Acercar (`Ctrl++`), Alejar (`Ctrl+-`), Ajustar a ventana (`Ctrl+0`), Tamaño real 100 % (`Ctrl+1`), Mostrar/Ocultar borde y grilla, **Ocultar marcas temporalmente (mantener presionada la tecla `H`)**, **Alternar tema Océano Oscuro / Laboratorio Claro**, Restaurar paneles laterales y selector instantáneo **ES / EN** en la esquina superior derecha. LibreQuad recuerda tus preferencias automáticamente entre sesiones (`QSettings`).
+2. **Panel Superior Izquierdo — `Lote de Cuadrantes`:**
+   - En modo de foto individual se compacta en una barra ligera; al abrir una carpeta (`Ctrl+Shift+O`) despliega la lista deduplicada de cuadrantes con navegación `◀ / ▶`, autoguardado automático `.lquad.json` al cambiar de foto e **íconos de estado en vivo** (`✓ [25/25]` completo, `◐ [10/25]` en progreso, `○ [0/25]` pendiente).
+3. **Panel Inferior Izquierdo — `Asignación Rápida (3 Dominios)`:**
+   - Contiene el buscador difuso instantáneo (`Ctrl+K` / `/`), botón `Limpiar`, opciones `Auto-avanzar` y `Centrar vista`, **píldoras de filtro por dominio (`Todos | Biota | Sustrato | TWS`)**, fila **`Rápidos:`** con chips de 1 clic para las especies recientes/frecuentes, árbol taxonómico auto-expandido con atajos visibles, tarjeta de **Notas del punto activo** y **barra visual de progreso** por dominios.
 4. **Lienzo Central Acelerado (`QuadratCanvasView`):**
-   - Soporta fotografías de 20 a +50 megapíxeles con zoom suave en la rueda del ratón centrado bajo el cursor, paneo arrastrando con clic izquierdo, cruces coloreadas por dominio, anillo carmesí sobre el punto activo y figuras vectoriales con su etiqueta de área (`cm²`) o longitud (`cm`).
-5. **Paneles Derechos — `Lupa Dinámica` y `Filtros Submarinos, Grilla y EXIF`:**
-   - **Arriba:** Lupa de alta precisión (`2×` a `12×`) centrada siempre sobre el punto activo (o siguiendo el ratón si marcas `Seguir cursor`).
-   - **Abajo:** Deslizadores de mejora visual submarina no destructiva, configuración de filas/columnas y margen `%` del borde activo, y tarjeta de metadatos (`Dimensiones`, `Cámara`, `Fecha/Hora`, `GPS Lat/Lon`, `Profundidad (m)`, `Puntos` y `Escala px/cm | Figuras`).
+   - Auto-ajusta el fotocuadrante al iniciar, soporta fotografías de 20 a +50 megapíxeles con zoom suave en la rueda del ratón, cruces coloreadas por dominio, anillo carmesí sobre el punto activo y **nodos de vértices arrastrables** al seleccionar cualquier figura vectorial para refinar su área (`cm²`) o longitud (`cm`) en vivo.
+5. **Paneles Derechos — `Lupa Dinámica` e `Inspector de Imagen` (4 Pestañas):**
+   - **Arriba:** Lupa de alta precisión (`2×` a `12×`) centrada siempre sobre el punto activo (o siguiendo el ratón con `Seguir cursor`) e insignia coloreada de estado del punto.
+   - **Abajo (`Inspector de Imagen`):** Organizado sin cortes ni barras de desplazamiento en 4 pestañas: **`Filtros`** (presets de 1 clic *Agua Verde*, *Agua Azul*, *Sombra* + 6 deslizadores no destructivos), **`Grilla`** (filas, columnas, margen `%` y dibujo manual), **`Figuras`** (listado interactivo de colonias medidas, área total acumulada, limpiar código y eliminar) y **`EXIF`** (dimensiones, cámara, fecha/hora, GPS, profundidad, puntos y escala `px/cm`).
 
 ---
 
@@ -251,10 +251,13 @@ LibreQuad está optimizado para clasificar cientos de cuadrantes sin fatiga visu
    - Se asigna el código al punto activo con marca de tiempo UTC.
    - Si **`Auto-avanzar al siguiente punto`** está marcado (por defecto), salta automáticamente al **siguiente punto libre sin asignar**, actualiza la **Lupa Dinámica** sobre el nuevo punto y mantiene el foco en la barra limpia para que sigas tipeando el próximo punto (`san` + `Enter`, `bal` + `Enter`...) a ritmo continuo.
 
-#### Método B — Atajos Instantáneos de 1 Sola Tecla (*Hotkeys*)
-1. En el Editor de Códigos (`Ctrl+T` → pestaña *Subcategorías / Especies*), asigna una letra o número (`1`, `2`, `3`, `u`, `m`, `r`, `s`...) en la columna **`Hotkey`** a las categorías dominantes de tu estudio.
-2. Haz clic una vez en el lienzo central (para que el foco no esté dentro de un cuadro de texto).
-3. A partir de ese momento, **pulsar una sola tecla** asigna esa categoría inmediatamente y salta al siguiente punto con la lupa.
+#### Método B — Atajos Automáticos Secuenciales (`1–0`, `Shift+1–0`, `Alt+1–0`) y Grabador Personalizable
+1. **Asignación automática por orden de adición:** Tanto en las plantillas integradas como al importar un `.txt` de CPCe o añadir nuevas especies (`+ Añadir fila` en `Ctrl+T`), LibreQuad asigna automáticamente atajos correlativos:
+   - **Especies 1 a 10:** `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `0`
+   - **Especies 11 a 20:** `Shift+1`, `Shift+2`, …, `Shift+9`, `Shift+0` (compatible con teclados en Español, Latinoamérica e Inglés)
+   - **Especies 21 a 30:** `Alt+1` … `Alt+0` (y **31 a 40:** `Shift+Alt+1` … `Shift+Alt+0`)
+2. **Personalización en 1 clic (`Ctrl+T`):** Haz clic en la celda **`Tecla Rápida`** de cualquier categoría y presiona directamente la tecla o combinación que prefieras (ej. `U`, `Shift+2`, `Alt+1`, `F2`, o `Retroceso` para borrarla). También dispones de botones para renumerar todas las filas o **solo `BIOTA`**.
+3. Con el foco en el lienzo, presionar el atajo clasifica el punto o figura inmediatamente y avanza al siguiente punto con la lupa.
 
 #### Método C — Clic Directo o Navegación en el Árbol Jerárquico
 - Haz **clic izquierdo** sobre cualquier especie/sustrato en el árbol izquierdo (o navega el árbol con las flechas `↑` / `↓` y pulsa `Enter`).
@@ -500,10 +503,12 @@ Permite medir el área planar (`cm²`) de colonias coralinas, parches de algas o
 | `Ctrl+G` | Abrir generador reproducible de puntos (Estratificado, Aleatorio, Grilla, Matriz Fija) |
 | `Ctrl+T` | Abrir Editor Visual de Códigos, Plantillas y 3 Dominios (`.txt` / `.lqcodes.json`) |
 | `/` o `Ctrl+K` | Enfocar barra de búsqueda difusa instantánea (`2-3 letras + Enter` asigna y avanza) |
-| `Tecla única` | Asignar instantáneamente la especie configurada con ese *Hotkey* en `Ctrl+T` |
+| `1–0` / `Shift+1–0` / `Alt+1–0` | Asignar instantáneamente las especies `1–10`, `11–20`, `21–30` (o el atajo personalizado en `Ctrl+T`) |
+| `Mantener H` | Vista limpia momentánea: oculta cruces, etiquetas, figuras y retícula de la lupa mientras mantienes `H` |
 | `AvPág` (`PgDown`) | Seleccionar punto siguiente y actualizar Lupa Dinámica |
 | `RePág` (`PgUp`) | Seleccionar punto anterior y actualizar Lupa Dinámica |
-| `Ctrl+Z` | Deshacer última asignación de punto (restaura código y notas) |
+| `Ctrl+Z` | Deshacer última acción (puntos, notas, figuras, edición de vértices, márgenes o IA) |
+| `Ctrl+Shift+Z` / `Ctrl+Y` | Rehacer acción deshecha |
 | `Ctrl+Shift+A` | Abrir Asistente Local de IA (entrenamiento, `.lqai.json` y auto-clasificación) |
 | `Ctrl+Alt+A` | Activar herramienta de segmentación de colonias con 1 clic |
 | `Enter` / `Doble clic` | Finalizar polígono o polilínea en construcción |

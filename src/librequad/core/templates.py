@@ -107,7 +107,7 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             Subcategory("ZOA", "Zoántidos / Anémonas" if es else "Zoanthids / Anemones", "INV"),
             *extra_subs,
         ]
-        return TaxonomyCatalog(
+        cat = TaxonomyCatalog(
             name="Arrecife de Coral" if es else "Coral Reef",
             description="Plantilla compatible con CPCe con sustratos discriminados y TWS separado."
             if es
@@ -116,6 +116,8 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             subcategories=subs,
             notes=_common_notes(lang_norm, include_coral_health=True),
         )
+        cat.auto_assign_hotkeys(overwrite=False)
+        return cat
 
     if template_id == "rocky_intertidal":
         groups = [
@@ -142,7 +144,7 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             Subcategory("ANEM", "Anémona intermareal" if es else "Intertidal Anemone", "CNI"),
             *extra_subs,
         ]
-        return TaxonomyCatalog(
+        cat = TaxonomyCatalog(
             name="Intermareal Rocoso" if es else "Rocky Intertidal",
             description="Comunidades de costa rocosa con sustratos (duro, arena, grava, conchilla, mixto) separados de TWS."
             if es
@@ -151,6 +153,8 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             subcategories=subs,
             notes=_common_notes(lang_norm),
         )
+        cat.auto_assign_hotkeys(overwrite=False)
+        return cat
 
     if template_id == "macroalgae_kelp":
         groups = [
@@ -174,7 +178,7 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             Subcategory("BRYO", "Briozoo epífito/sésil" if es else "Epiphytic/Sessile Bryozoan", "FAUN"),
             *extra_subs,
         ]
-        return TaxonomyCatalog(
+        cat = TaxonomyCatalog(
             name="Praderas de Macroalgas y Kelp" if es else "Macroalgae Beds & Kelp Forests",
             description="Monitoreo submareal/intermareal de macroalgas, fauna asociada y tipos de sustrato."
             if es
@@ -183,6 +187,8 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             subcategories=subs,
             notes=_common_notes(lang_norm),
         )
+        cat.auto_assign_hotkeys(overwrite=False)
+        return cat
 
     if template_id == "soft_bottom_fouling":
         groups = [
@@ -205,7 +211,7 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             Subcategory("OSTR", "Ostra / Mitílido / Bivalvo" if es else "Oyster / Mussel / Bivalve", "BIV"),
             *extra_subs,
         ]
-        return TaxonomyCatalog(
+        cat = TaxonomyCatalog(
             name="Fondos Blandos, Invertebrados y Fouling" if es else "Soft Bottoms, Invertebrates & Fouling",
             description="Comunidades de fondos sedimentarios/mixtos y placas de asentamiento (fouling)."
             if es
@@ -214,5 +220,7 @@ def create_template_catalog(template_id: str, lang: str = "es") -> TaxonomyCatal
             subcategories=subs,
             notes=_common_notes(lang_norm),
         )
+        cat.auto_assign_hotkeys(overwrite=False)
+        return cat
 
     raise ValueError(f"Unknown template_id '{template_id}'. Available: {TEMPLATE_IDS}")

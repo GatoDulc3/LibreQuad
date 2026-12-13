@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from enum import Enum
 
+from librequad.core.hotkeys import auto_assign_catalog_hotkeys, normalize_hotkey
+
 
 class EcologicalDomain(str, Enum):
     """Three ecological domains distinguishing living organisms, natural/free substrate, and artifacts."""
@@ -76,7 +78,7 @@ class Subcategory:
         self.name = self.name.strip()
         self.major_code = self.major_code.strip()
         self.scientific_name = self.scientific_name.strip()
-        self.hotkey = self.hotkey.strip()
+        self.hotkey = normalize_hotkey(self.hotkey)
         self.color_hex = self.color_hex.strip()
 
 
@@ -171,6 +173,7 @@ class TaxonomyCatalog:
             seen_majors.add(key)
 
         seen_subs: set[str] = set()
+        seen_hotkeys: dict[str, str] = {}
         for sub in self.subcategories:
             if not sub.code:
                 errors.append("Subcategory has an empty code.")
@@ -183,6 +186,15 @@ class TaxonomyCatalog:
                 errors.append(
                     f"Subcategory '{sub.code}' references unknown major group '{sub.major_code}'."
                 )
+            hk = normalize_hotkey(sub.hotkey)
+            if hk:
+                hk_key = hk.upper()
+                if hk_key in seen_hotkeys:
+                    errors.append(
+                        f"Duplicate hotkey '{hk}' assigned to both '{seen_hotkeys[hk_key]}' and '{sub.code}'."
+                    )
+                else:
+                    seen_hotkeys[hk_key] = sub.code
 
         seen_notes: set[str] = set()
         for note in self.notes:
@@ -195,6 +207,10 @@ class TaxonomyCatalog:
             seen_notes.add(n_key)
 
         return errors
+
+    def auto_assign_hotkeys(self, *, overwrite: bool = False, biotic_only: bool = False) -> int:
+        """Assign sequential hotkeys (1..9, 0, Shift+1..0, Alt+1..0) in subcategory order."""
+        return auto_assign_catalog_hotkeys(self, overwrite=overwrite, biotic_only=biotic_only)
 
     def search_subcategories(self, query: str, limit: int = 15) -> list[Subcategory]:
         """Ranked search across code, name, and scientific_name for fast keyboard assignment."""

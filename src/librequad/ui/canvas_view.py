@@ -53,12 +53,19 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
     scaleLineMeasured = Signal(object, object)  # (x1, y1), (x2, y2)
     perspectiveCornersPicked = Signal(object)  # list[(x, y)] of length 4
     shapeCreated = Signal(object, object)  # ShapeType, list[(x, y)]
+    shapeVertexDragStarted = Signal(int)  # shape_idx (before mutation)
+    shapeVerticesChanged = Signal(int, object)  # shape_idx, list[(x, y)]
     aiSegmentClicked = Signal(float, float)  # seed_x_px, seed_y_px
+    toolModeChanged = Signal(object)  # CanvasToolMode
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self._scene = QtWidgets.QGraphicsScene(self)
         self.setScene(self._scene)
+        self.setFrameShape(qenum(QtWidgets.QFrame, "Shape", "NoFrame"))
+        # Let external file/folder drag & drop bubble up to MainWindow
+        self.setAcceptDrops(False)
+        self.viewport().setAcceptDrops(False)
 
         self.setRenderHint(qenum(QtGui.QPainter, "RenderHint", "Antialiasing"), True)
         self.setRenderHint(qenum(QtGui.QPainter, "RenderHint", "SmoothPixmapTransform"), True)
@@ -70,7 +77,7 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
         )
         self.setDragMode(qenum(QtWidgets.QGraphicsView, "DragMode", "ScrollHandDrag"))
         self.setMouseTracking(True)
-        self.setBackgroundBrush(QtGui.QBrush(QtGui.QColor("#161B22")))
+        self.setBackgroundBrush(QtGui.QBrush(QtGui.QColor("#090E1A")))
 
         self._pixmap_item: QtWidgets.QGraphicsPixmapItem | None = None
         self._overlay_items: list[QtWidgets.QGraphicsItem] = []
@@ -80,6 +87,7 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
 
         self._bounds: ActiveBounds | None = None
         self._show_grid: bool = True
+        self._hide_overlays: bool = False
         self._points: list[PointAnnotation] = []
         self._shapes: list[ShapeAnnotation] = []
         self._active_point_idx: int = -1
@@ -91,6 +99,7 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
         self._draft_vertices: list[tuple[float, float]] = []
         self._hover_scene_pt: tuple[float, float] | None = None
         self._is_dragging_shape: bool = False
+        self._dragging_vertex: tuple[int, int] | None = None  # (shape_idx, vertex_idx)
 
     @property
     def zoom_percent(self) -> float:
@@ -111,6 +120,14 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
     @property
     def show_grid(self) -> bool:
         return self._show_grid
+
+    @property
+    def hide_overlays(self) -> bool:
+        return self._hide_overlays
+
+    def set_hide_overlays(self, hidden: bool) -> None:
+        self._hide_overlays = bool(hidden)
+        self.refresh_overlays()
 
     def set_taxonomy(self, catalog: TaxonomyCatalog | None) -> None:
         self._taxonomy = catalog
@@ -184,6 +201,9 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
         self._show_grid = visible
         self.refresh_overlays()
 
+    def set_canvas_background(self, color_hex: str) -> None:
+        self.setBackgroundBrush(QtGui.QBrush(QtGui.QColor(color_hex)))
+
     def set_tool_mode(self, mode: CanvasToolMode) -> None:
         self._tool_mode = mode
         self._draft_vertices.clear()
@@ -196,6 +216,7 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
         else:
             self.setDragMode(qenum(QtWidgets.QGraphicsView, "DragMode", "NoDrag"))
             self.viewport().setCursor(qenum(QtCore.Qt, "CursorShape", "CrossCursor"))
+        self.toolModeChanged.emit(mode)
 
     def set_draw_bounds_mode(self, enabled: bool) -> None:
         self.set_tool_mode(CanvasToolMode.DRAW_BOUNDS if enabled else CanvasToolMode.PAN_SELECT)
@@ -213,8 +234,13 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
     def zoom_fit(self) -> None:
         if self._img_w <= 0 or self._img_h <= 0:
             return
+        pad_x = self._img_w * 0.03
+        pad_y = self._img_h * 0.03
         aspect = qenum(QtCore.Qt, "AspectRatioMode", "KeepAspectRatio")
-        self.fitInView(QtCore.QRectF(0.0, 0.0, float(self._img_w), float(self._img_h)), aspect)
+        self.fitInView(
+            QtCore.QRectF(-pad_x, -pad_y, float(self._img_w) + 2 * pad_x, float(self._img_h) + 2 * pad_y),
+            aspect,
+        )
         self._emit_zoom_status()
 
     def _apply_zoom_factor(self, factor: float) -> None:
@@ -292,6 +318,18 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
         self._overlay_items.clear()
 
         if self._img_w <= 0 or self._img_h <= 0:
+            return
+
+        photo_pen = QtGui.QPen(QtGui.QColor(148, 163, 184, 90), 1.0)
+        photo_pen.setCosmetic(True)
+        photo_frame = self._scene.addRect(
+            QtCore.QRectF(0.0, 0.0, float(self._img_w), float(self._img_h)),
+            photo_pen,
+        )
+        photo_frame.setZValue(1.0)
+        self._overlay_items.append(photo_frame)
+
+        if self._hide_overlays:
             return
 
         base_unit = max(6.0, min(self._img_w, self._img_h) / 180.0)
@@ -386,6 +424,18 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
             s_lbl.setPos(cx, cy)
             s_lbl.setZValue(8.5)
             self._overlay_items.append(s_lbl)
+
+            if is_sel:
+                handle_pen = QtGui.QPen(QtGui.QColor("#FF3366"), 1.8)
+                handle_pen.setCosmetic(True)
+                handle_brush = QtGui.QBrush(QtGui.QColor("#FFFFFF"))
+                hr = max(3.5, base_unit * 0.55)
+                step = max(1, len(shp.vertices_px) // 24) if shp.shape_type == ShapeType.FREEHAND else 1
+                for v_idx in range(0, len(shp.vertices_px), step):
+                    vx, vy = shp.vertices_px[v_idx]
+                    h_dot = self._scene.addEllipse(vx - hr, vy - hr, hr * 2, hr * 2, handle_pen, handle_brush)
+                    h_dot.setZValue(9.2)
+                    self._overlay_items.append(h_dot)
 
         # 3. Point markers with crosshairs, 3-domain color, and active highlight ring
         for idx, pt in enumerate(self._points):
@@ -512,6 +562,25 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
 
         if self._tool_mode == CanvasToolMode.PAN_SELECT and event.button() == left_btn:
             scale = max(self.transform().m11(), 1e-4)
+
+            # 0. Hit-test draggable vertex handles of the currently selected shape first
+            if 0 <= self._active_shape_idx < len(self._shapes):
+                sel_shp = self._shapes[self._active_shape_idx]
+                v_hit_rad = 14.0 / scale
+                best_v = -1
+                best_vd = v_hit_rad
+                for v_idx, (vx, vy) in enumerate(sel_shp.vertices_px):
+                    vd = math.hypot(vx - scene_pt.x(), vy - scene_pt.y())
+                    if vd <= best_vd:
+                        best_vd = vd
+                        best_v = v_idx
+                if best_v >= 0:
+                    self.shapeVertexDragStarted.emit(self._active_shape_idx)
+                    self._dragging_vertex = (self._active_shape_idx, best_v)
+                    self.setDragMode(qenum(QtWidgets.QGraphicsView, "DragMode", "NoDrag"))
+                    event.accept()
+                    return
+
             hit_radius_scene = 18.0 / scale
 
             # 1. Hit-test points first
@@ -546,6 +615,15 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
         cx, cy = self._clamp_scene_pt(scene_pt)
         self._hover_scene_pt = (cx, cy)
 
+        if self._dragging_vertex is not None:
+            s_idx, v_idx = self._dragging_vertex
+            if 0 <= s_idx < len(self._shapes) and 0 <= v_idx < len(self._shapes[s_idx].vertices_px):
+                self._shapes[s_idx].vertices_px[v_idx] = (cx, cy)
+                self.refresh_overlays()
+                self.shapeVerticesChanged.emit(s_idx, list(self._shapes[s_idx].vertices_px))
+                event.accept()
+                return
+
         if self._is_dragging_shape:
             if self._tool_mode == CanvasToolMode.DRAW_FREEHAND:
                 self._draft_vertices.append((cx, cy))
@@ -564,6 +642,20 @@ class QuadratCanvasView(QtWidgets.QGraphicsView):
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
         left_btn = qenum(QtCore.Qt, "MouseButton", "LeftButton")
+        if self._dragging_vertex is not None and event.button() == left_btn:
+            scene_pt = self.mapToScene(event.pos())
+            cx, cy = self._clamp_scene_pt(scene_pt)
+            s_idx, v_idx = self._dragging_vertex
+            self._dragging_vertex = None
+            if self._tool_mode == CanvasToolMode.PAN_SELECT:
+                self.setDragMode(qenum(QtWidgets.QGraphicsView, "DragMode", "ScrollHandDrag"))
+            if 0 <= s_idx < len(self._shapes) and 0 <= v_idx < len(self._shapes[s_idx].vertices_px):
+                self._shapes[s_idx].vertices_px[v_idx] = (cx, cy)
+                self.refresh_overlays()
+                self.shapeVerticesChanged.emit(s_idx, list(self._shapes[s_idx].vertices_px))
+            event.accept()
+            return
+
         if self._is_dragging_shape and event.button() == left_btn:
             scene_pt = self.mapToScene(event.pos())
             cx, cy = self._clamp_scene_pt(scene_pt)

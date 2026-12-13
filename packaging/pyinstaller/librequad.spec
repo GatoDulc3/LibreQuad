@@ -18,9 +18,12 @@ datas = [
 ]
 
 hiddenimports = [
+    "librequad.core.hotkeys",
     "librequad.plugins",
     "librequad.plugins.base",
     "librequad.plugins.ai_assistant",
+    "librequad.ui.theme",
+    "librequad.ui.hotkey_edit",
     "librequad.ui.dialogs.ai_dialog",
 ]
 

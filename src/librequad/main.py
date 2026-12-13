@@ -14,12 +14,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="librequad", description="LibreQuad benthic photoquadrat software")
     parser.add_argument("path", nargs="?", default=None, help="Optional photoquadrat image, .cpc, .lquad.json, or folder")
     parser.add_argument("--version", action="version", version=f"LibreQuad {__version__}")
-    parser.add_argument("--lang", choices=("es", "en"), default="es", help="UI language (es / en)")
+    parser.add_argument(
+        "--lang",
+        choices=("es", "en"),
+        default=None,
+        help="UI language override (es / en)",
+    )
     parser.add_argument("--no-ai", action="store_true", help="Run strictly without loading the optional AI plugin")
     parser.add_argument("--info", action="store_true", help="Print core initialization status and exit without GUI")
     args = parser.parse_args(argv)
 
-    set_language(args.lang)
+    if args.lang is not None:
+        set_language(args.lang)
     if args.info:
         print(tr("cli.info", version=__version__))
         return 0
@@ -40,7 +46,12 @@ def main(argv: list[str] | None = None) -> int:
             app.setWindowIcon(QtGui.QIcon(str(icon_cand)))
             break
 
-    win = LibreQuadMainWindow(initial_path=args.path, enable_ai_plugin=not args.no_ai)
+    win = LibreQuadMainWindow(
+        initial_path=args.path,
+        enable_ai_plugin=not args.no_ai,
+        persist_settings=True,
+        lang_override=args.lang,
+    )
     win.show()
     return exec_qt(app)
 

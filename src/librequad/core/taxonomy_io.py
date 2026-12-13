@@ -193,12 +193,14 @@ def parse_cpce_codefile_text(
             if len(fields) >= 2 and fields[0]:
                 notes.append(NoteDefinition(code=fields[0], description=fields[1]))
 
-    return TaxonomyCatalog(
+    cat = TaxonomyCatalog(
         name=catalog_name,
         major_groups=major_groups,
         subcategories=subcategories,
         notes=notes,
     )
+    cat.auto_assign_hotkeys(overwrite=False)
+    return cat
 
 
 def read_cpce_codefile(
