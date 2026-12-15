@@ -64,6 +64,7 @@ from librequad.ui.dialogs.lab_dialogs import (
     TimeSeriesDialog,
 )
 from librequad.ui.dialogs.lens_dialog import LensCorrectionDialog
+from librequad.ui.dialogs.multivariate_dialog import MultivariateAnalysisDialog
 from librequad.ui.dialogs.sampling_dialog import SamplingDialog
 from librequad.ui.hotkey_edit import hotkey_from_key_event
 from librequad.ui.image_controls import ImageControlsPanel
@@ -722,8 +723,12 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_geom.addSeparator()
         self._menu_geom.addAction(self._act_del_shape)
 
-        # 2c. Scientific Laboratory Menu (QA/QC, Time-Series & Optional Local AI)
+        # 2c. Scientific Laboratory Menu (Multivariate, QA/QC, Time-Series & Optional Local AI)
         self._menu_lab = menubar.addMenu("")
+        self._act_multivariate = QAction("", self)
+        self._act_multivariate.setShortcut(QtGui.QKeySequence("Ctrl+M"))
+        self._act_multivariate.triggered.connect(self.open_multivariate_dialog)
+
         self._act_qaqc = QAction("", self)
         self._act_qaqc.triggered.connect(self.open_inter_observer_dialog)
 
@@ -744,6 +749,8 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_ai_segment.setEnabled(has_ai)
         self._act_ai_segment.setVisible(has_ai)
 
+        self._menu_lab.addAction(self._act_multivariate)
+        self._menu_lab.addSeparator()
         self._menu_lab.addAction(self._act_qaqc)
         self._menu_lab.addAction(self._act_timeseries)
         if has_ai:
@@ -1055,6 +1062,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_del_shape.setText(tr("menu.delete_shape"))
 
         self._menu_lab.setTitle(tr("menu.lab"))
+        self._act_multivariate.setText(tr("menu.multivariate"))
         self._act_qaqc.setText(tr("menu.qaqc_kappa"))
         self._act_timeseries.setText(tr("menu.timeseries"))
         self._act_ai_assistant.setText(tr("menu.ai_assistant"))
@@ -1735,16 +1743,22 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._lbl_status_main.setText(tr("status.saved", path=out.name))
         return out
 
-    def collect_batch_annotations(self) -> list[QuadratAnnotation]:
-        """Collect all annotated quadrats in the open folder (substituting active in-memory edits), or single active quadrat."""
+    def collect_batch_annotations_with_paths(self) -> tuple[list[QuadratAnnotation], list[str]]:
+        """Collect `(annotations, source_paths)` across the open batch folder or active quadrat."""
         if self._annotation is None:
-            return []
+            return [], []
         if not self._folder_paths:
-            return [self._annotation]
+            src = (
+                str(self._current_save_path)
+                if self._current_save_path is not None
+                else self._annotation.image_path
+            )
+            return [self._annotation], [src]
 
         active_img_stem = Path(self._annotation.image_path).stem.lower()
         seen_stems: set[str] = set()
         collected: list[QuadratAnnotation] = []
+        sources: list[str] = []
 
         for p in self._folder_paths:
             ann_candidate: Path | None = None
@@ -1767,6 +1781,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             if stem_key == active_img_stem:
                 seen_stems.add(stem_key)
                 collected.append(self._annotation)
+                sources.append(str(ann_candidate or p))
                 continue
 
             if ann_candidate is not None and ann_candidate.is_file():
@@ -1774,12 +1789,19 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
                     loaded = load_quadrat(ann_candidate)
                     seen_stems.add(stem_key)
                     collected.append(loaded)
+                    sources.append(str(ann_candidate))
                 except Exception:
                     continue
 
         if not collected:
             collected.append(self._annotation)
-        return collected
+            sources.append(self._annotation.image_path)
+        return collected, sources
+
+    def collect_batch_annotations(self) -> list[QuadratAnnotation]:
+        """Collect all annotated quadrats in the open folder (substituting active in-memory edits), or single active quadrat."""
+        anns, _ = self.collect_batch_annotations_with_paths()
+        return anns
 
     def compute_current_batch_stats(self, *, batch_mode: bool = True) -> BatchStats:
         anns = (
@@ -1905,6 +1927,18 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         dlg.exportOdsRequested.connect(lambda: self.prompt_export_ods(launch_calc=True))
         dlg.exportRRequested.connect(self.prompt_export_r_suite)
         dlg.exportFigureRequested.connect(self.prompt_export_figure)
+        dlg.multivariateRequested.connect(self.open_multivariate_dialog)
+        exec_qt(dlg)
+
+    def open_multivariate_dialog(self) -> None:
+        anns, paths = self.collect_batch_annotations_with_paths()
+        dlg = MultivariateAnalysisDialog(
+            self._taxonomy,
+            initial_annotations=anns if (not self._is_demo or len(anns) > 1) else None,
+            initial_paths=paths if (not self._is_demo or len(anns) > 1) else None,
+            theme_name=self._theme_name,
+            parent=self,
+        )
         exec_qt(dlg)
 
     def open_inter_observer_dialog(self) -> None:
@@ -2667,6 +2701,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._tb_sampling.setIcon(make_vector_icon("sampling", fg, ac))
         self._tb_taxonomy.setIcon(make_vector_icon("taxonomy", fg, ac))
         self._tb_stats.setIcon(make_vector_icon("stats", fg, ac))
+        self._act_multivariate.setIcon(make_vector_icon("multivariate", fg, ac))
         self._tb_pan.setIcon(make_vector_icon("pan", fg, ac))
         self._tb_draw_bounds.setIcon(make_vector_icon("bounds", fg, ac))
         self._btn_calib_menu.setIcon(make_vector_icon("calibrate", fg, ac))

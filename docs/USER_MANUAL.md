@@ -1,6 +1,6 @@
 # Manual Completo de Usuario y Referencia Científica — LibreQuad
 
-**Versión:** `0.1.0`  
+**Versión:** `0.2.0`  
 **Licencia:** GNU General Public License v3.0 (`GPLv3`)  
 **Plataformas:** Linux (`.deb`, `.AppImage`), Windows (`Setup.exe`, `.zip` portable) y macOS (`.app`, `.dmg`)  
 **Idiomas de interfaz:** Español (`ES`) e Inglés (`EN`) conmutables en tiempo real  
@@ -46,11 +46,11 @@ Nace para resolver las limitaciones históricas de **CPCe (*Coral Point Count wi
 
 | Sistema Operativo | Archivo Instalador | Instrucciones paso a paso |
 | :--- | :--- | :--- |
-| **Ubuntu / Debian / Linux Mint** | `librequad_0.1.0_all.deb` | Haz doble clic sobre el archivo `.deb` para instalarlo con el Centro de Aplicaciones o GDebi (o ejecuta `sudo apt install ./librequad_0.1.0_all.deb`). Crea el ícono **LibreQuad** en el menú de aplicaciones científicas y asocia doble clic sobre archivos `.cpc`, `.lquad.json` y `.lqproj`. |
-| **Cualquier distribución Linux (Portable)** | `LibreQuad-0.1.0-x86_64.AppImage` | Clic derecho → *Propiedades → Permisos → Permitir ejecutar el archivo como un programa*, y luego doble clic. Funciona sin instalación ni permisos de administrador. |
+| **Ubuntu / Debian / Linux Mint** | `librequad_0.2.0_all.deb` | Haz doble clic sobre el archivo `.deb` para instalarlo con el Centro de Aplicaciones o GDebi (o ejecuta `sudo apt install ./librequad_0.2.0_all.deb`). Crea el ícono **LibreQuad** en el menú de aplicaciones científicas y asocia doble clic sobre archivos `.cpc`, `.lquad.json` y `.lqproj`. |
+| **Cualquier distribución Linux (Portable)** | `LibreQuad-0.2.0-x86_64.AppImage` | Clic derecho → *Propiedades → Permisos → Permitir ejecutar el archivo como un programa*, y luego doble clic. Funciona sin instalación ni permisos de administrador. |
 | **Windows 10 / 11 (Instalador)** | `LibreQuad-Setup.exe` | Doble clic en el asistente gráfico (disponible en Español e Inglés). Permite crear ícono en el Escritorio y asociar automáticamente los archivos `.cpc` heredados de CPCe y proyectos `.lqproj`. |
-| **Windows 10 / 11 (Portable)** | `LibreQuad-0.1.0-win64-portable.zip` | Descomprime la carpeta en cualquier ubicación o memoria USB de terreno y haz doble clic en `LibreQuad.exe`. |
-| **macOS** | `LibreQuad-0.1.0-macOS.dmg` | Abre el archivo `.dmg` y arrastra **LibreQuad.app** hacia la carpeta `Applications`. |
+| **Windows 10 / 11 (Portable)** | `LibreQuad-0.2.0-win64-portable.zip` | Descomprime la carpeta en cualquier ubicación o memoria USB de terreno y haz doble clic en `LibreQuad.exe`. |
+| **macOS** | `LibreQuad-0.2.0-macOS.dmg` | Abre el archivo `.dmg` y arrastra **LibreQuad.app** hacia la carpeta `Applications`. |
 
 ### 2.2 Ejecución desde Código Fuente y Opciones de Línea de Comandos (CLI)
 

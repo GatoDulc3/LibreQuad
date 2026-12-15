@@ -78,9 +78,10 @@ else
     # Offline self-mounting/self-extracting single-file AppImage bundle (zero external FUSE/appimagetool needed)
     PAYLOAD_TAR="$REPO_ROOT/build/appdir_payload.tar.gz"
     tar -C "$APPDIR" -czf "$PAYLOAD_TAR" .
+    BUILD_HASH="$(sha256sum "$PAYLOAD_TAR" | cut -c1-10)"
     cat > "$APPIMAGE_PATH" <<EOF
 #!/usr/bin/env bash
-# LibreQuad Portable AppImage Bundle v${VERSION} (${ARCH})
+# LibreQuad Portable AppImage Bundle v${VERSION} (${ARCH}) [${BUILD_HASH}]
 set -euo pipefail
 
 if [ "\${1:-}" = "--appimage-version" ]; then
@@ -106,7 +107,7 @@ if [ "\${1:-}" = "--appimage-extract-and-run" ]; then
     shift
 fi
 
-CACHE_BASE="\${XDG_CACHE_HOME:-\$HOME/.cache}/librequad-appimage/v${VERSION}-${ARCH}"
+CACHE_BASE="\${XDG_CACHE_HOME:-\$HOME/.cache}/librequad-appimage/v${VERSION}-${ARCH}-${BUILD_HASH}"
 if [ ! -x "\$CACHE_BASE/AppRun" ]; then
     TMP_EXTRACT="\$(mktemp -d)"
     trap 'rm -rf "\$TMP_EXTRACT"' EXIT

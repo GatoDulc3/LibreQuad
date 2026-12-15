@@ -1,6 +1,6 @@
 # Build standalone Windows portable .zip and graphical LibreQuad-Setup.exe via PyInstaller + Inno Setup 6
 param(
-    [string]$Version = "0.1.0"
+    [string]$Version = "0.2.0"
 )
 $ErrorActionPreference = "Stop"
 

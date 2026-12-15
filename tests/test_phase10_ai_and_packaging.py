@@ -17,6 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 
+from librequad import __version__
 from librequad.core.models import (
     PointAnnotation,
     PointSource,
@@ -257,7 +258,7 @@ class TestPhase10AIAndPackaging(unittest.TestCase):
         if not sys.platform.startswith("linux") or shutil.which("dpkg-deb") is None:
             return
 
-        deb_path = REPO_ROOT / "dist" / "librequad_0.1.0_all.deb"
+        deb_path = REPO_ROOT / "dist" / f"librequad_{__version__}_all.deb"
         if not deb_path.is_file():
             subprocess.run(["bash", str(REPO_ROOT / "packaging" / "linux" / "build_deb.sh")], check=True)
         self.assertTrue(deb_path.is_file())
@@ -268,15 +269,15 @@ class TestPhase10AIAndPackaging(unittest.TestCase):
         self.assertIn("./usr/share/applications/org.librequad.LibreQuad.desktop", deb_contents)
         self.assertIn("./usr/share/mime/packages/org.librequad.LibreQuad.xml", deb_contents)
 
-        appimages = list((REPO_ROOT / "dist").glob("LibreQuad-0.1.0-*.AppImage"))
+        appimages = list((REPO_ROOT / "dist").glob(f"LibreQuad-{__version__}-*.AppImage"))
         if not appimages:
             subprocess.run(["bash", str(REPO_ROOT / "packaging" / "linux" / "build_appimage.sh")], check=True)
-            appimages = list((REPO_ROOT / "dist").glob("LibreQuad-0.1.0-*.AppImage"))
+            appimages = list((REPO_ROOT / "dist").glob(f"LibreQuad-{__version__}-*.AppImage"))
         self.assertEqual(len(appimages), 1)
 
         # Execute the generated portable .AppImage directly (--info and --no-ai)
         info_out = subprocess.check_output([str(appimages[0]), "--info", "--lang", "es"], text=True)
-        self.assertIn("LibreQuad v0.1.0", info_out)
+        self.assertIn(f"LibreQuad v{__version__}", info_out)
 
 
 if __name__ == "__main__":

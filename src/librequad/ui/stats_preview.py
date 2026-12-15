@@ -14,7 +14,7 @@ from librequad.core.stats import (
     compute_point_accumulation_curve,
     compute_quadrat_accumulation_curve,
 )
-from librequad.i18n import get_language
+from librequad.i18n import get_language, tr
 from librequad.ui.qt_compat import QtCore, QtGui, QtWidgets, Signal, qenum
 
 
@@ -177,6 +177,7 @@ class StatsPreviewDialog(QtWidgets.QDialog):
     exportOdsRequested = Signal()
     exportRRequested = Signal()
     exportFigureRequested = Signal()
+    multivariateRequested = Signal()
 
     def __init__(
         self,
@@ -327,6 +328,8 @@ class StatsPreviewDialog(QtWidgets.QDialog):
         b_r.clicked.connect(self.exportRRequested.emit)
         b_fig = QtWidgets.QPushButton("Exportar Lámina PNG/TIFF/PDF" if es else "Export Figure PNG/TIFF/PDF")
         b_fig.clicked.connect(self.exportFigureRequested.emit)
+        b_mv = QtWidgets.QPushButton(tr("stats.open_multivariate"))
+        b_mv.clicked.connect(self._on_multivariate_clicked)
         b_close = QtWidgets.QPushButton("Cerrar" if es else "Close")
         b_close.setDefault(True)
         b_close.clicked.connect(self.accept)
@@ -334,9 +337,14 @@ class StatsPreviewDialog(QtWidgets.QDialog):
         btns.addWidget(b_ods)
         btns.addWidget(b_r)
         btns.addWidget(b_fig)
+        btns.addWidget(b_mv)
         btns.addStretch(1)
         btns.addWidget(b_close)
         root.addLayout(btns)
+
+    def _on_multivariate_clicked(self) -> None:
+        self.accept()
+        self.multivariateRequested.emit()
 
     def _refresh_curve(self) -> None:
         es = get_language() == "es"

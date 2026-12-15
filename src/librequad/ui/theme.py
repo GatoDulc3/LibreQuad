@@ -518,6 +518,17 @@ def make_vector_icon(kind: str, color_hex: str = "#CBD5E1", accent_hex: str = "#
         painter.setPen(ac_pen)
         painter.drawRect(QtCore.QRectF(11.8, 4.2, 2.3, 10.6))
 
+    elif kind == "multivariate":
+        painter.drawLine(QtCore.QPointF(3.0, 14.8), QtCore.QPointF(15.2, 14.8))
+        painter.drawLine(QtCore.QPointF(3.0, 3.0), QtCore.QPointF(3.0, 14.8))
+        painter.setPen(ac_pen)
+        painter.drawLine(QtCore.QPointF(4.2, 13.5), QtCore.QPointF(14.2, 4.2))
+        painter.drawLine(QtCore.QPointF(11.5, 4.2), QtCore.QPointF(14.2, 4.2))
+        painter.drawLine(QtCore.QPointF(14.2, 4.2), QtCore.QPointF(14.2, 6.9))
+        painter.setBrush(QtGui.QBrush(ac))
+        for cx, cy in ((6.2, 6.4), (7.6, 11.4), (11.8, 10.0)):
+            painter.drawEllipse(QtCore.QPointF(cx, cy), 1.15, 1.15)
+
     elif kind == "pan":
         poly = QtGui.QPolygonF(
             [

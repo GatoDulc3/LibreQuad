@@ -19,12 +19,14 @@ datas = [
 
 hiddenimports = [
     "librequad.core.hotkeys",
+    "librequad.core.multivariate",
     "librequad.plugins",
     "librequad.plugins.base",
     "librequad.plugins.ai_assistant",
     "librequad.ui.theme",
     "librequad.ui.hotkey_edit",
     "librequad.ui.dialogs.ai_dialog",
+    "librequad.ui.dialogs.multivariate_dialog",
 ]
 
 # Optionally bundle [ai] extras when LIBREQUAD_BUNDLE_AI=1
@@ -80,8 +82,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "LibreQuad",
             "CFBundleDisplayName": "LibreQuad",
-            "CFBundleShortVersionString": "0.1.0",
-            "CFBundleVersion": "0.1.0",
+            "CFBundleShortVersionString": "0.2.0",
+            "CFBundleVersion": "0.2.0",
             "NSHighResolutionCapable": True,
             "CFBundleDocumentTypes": [
                 {

@@ -2,7 +2,7 @@
 ; Builds a zero-Python double-click installer with Desktop icon and .cpc / .lquad.json associations.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 #define MyAppName "LibreQuad"
 #define MyAppPublisher "LibreQuad Contributors (GNU GPLv3)"

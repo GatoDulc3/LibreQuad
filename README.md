@@ -12,7 +12,7 @@ Está diseñada como reemplazo moderno y libre de **CPCe (*Coral Point Count wit
 - **Compatibilidad Bidireccional CPCe 4.1:** Lectura y exportación exacta de `.cpc` (auto-calibración `twips ↔ px` inmune a 96/120 DPI y resolución multiplataforma de rutas Windows) y editor visual de listas `.txt` + 4 plantillas listas (*Arrecife de Coral*, *Intermareal Rocoso*, *Macroalgas/Kelp* y *Fondos Blandos/Fouling*).
 - **Anotación Ultrarrápida por Teclado y Visor Submarino:** Buscador difuso instantáneo (`/` o `Ctrl+K`), **atajos auto-asignados secuenciales (`1–9, 0`, `Shift+1–Shift+0`, `Alt+1–Alt+0`)** personalizables con grabador de teclas en 1 clic, filtro por dominio (`Todos | Biota | Sustrato | TWS`), chips `Rápidos:` de especies frecuentes, vista limpia manteniendo `H`, autoguardado en lotes con estado por foto (`✓`, `◐`, `○`), arrastrar y soltar (Drag & Drop), deshacer/rehacer completo (`Ctrl+Z` / `Ctrl+Shift+Z`), temas **Océano Oscuro y Laboratorio Claro**, lupa dinámica `2×–12×`, filtros submarinos no destructivos con presets de 1 clic (*Agua Verde*, *Agua Azul*, *Sombra*), revelado RAW (`.ORF`, `.DNG`, `.CR2/.CR3`, `.NEF`, `.ARW`, TIFF 16-bit) y corrección óptica Brown-Conrady para GoPro y cúpulas.
 - **Geometría Métrica y Salidas Científicas:** Homografía proyectiva de 4 esquinas del marco físico, áreas planares (`cm²`) y longitudes (`cm`) con edición interactiva de vértices y pestaña dedicada `Figuras`, libros `.ods` de 6 pestañas para LibreOffice Calc, suite CSV de 4 tablas para `vegan`/`tidyverse`, curvas Monte Carlo de estabilización/acumulación (`specaccum`) y láminas a 300 DPI (`PNG`/`TIFF`/`PDF`) con barra de escala y leyenda.
-- **Laboratorio Científico e IA Local Desacoplada:** Concordancia inter-observador ($\kappa$ de Cohen multinivel + F1/Dice y matriz de confusión), matrices de transición de Markov `T0 → T1` para parcelas permanentes y asistente opcional de IA 100 % local para clasificación de puntos y trazado de colonias con 1 clic.
+- **Laboratorio Científico, Análisis Multivariado e IA Local Desacoplada:** Suite multivariada multi-carpeta/multi-archivo (`Ctrl+M`: **PCA Biplot** con transformación Hellinger/Log/Z-score, **PCoA** sobre Bray-Curtis/Jaccard y **Dendrograma UPGMA + Mapa de Calor** con exportación a 300 DPI, `.ods` y CSV), concordancia inter-observador ($\kappa$ de Cohen multinivel + F1/Dice y matriz de confusión), matrices de transición de Markov `T0 → T1` para parcelas permanentes y asistente opcional de IA 100 % local para clasificación de puntos y trazado de colonias con 1 clic.
 
 ---
 
@@ -22,10 +22,10 @@ Descarga el instalador para tu sistema operativo desde [**GitHub Releases**](htt
 
 | Plataforma | Paquete de Doble Clic | Comando de compilación local |
 | :--- | :--- | :--- |
-| **Ubuntu / Debian / Mint** | `librequad_0.1.0_all.deb` (menú + asociación `.cpc` / `.lquad.json`) | `bash packaging/linux/build_deb.sh` |
-| **Linux Portable** | `LibreQuad-0.1.0-x86_64.AppImage` (ejecutable autónomo) | `bash packaging/linux/build_appimage.sh` |
+| **Ubuntu / Debian / Mint** | `librequad_0.2.0_all.deb` (menú + asociación `.cpc` / `.lquad.json`) | `bash packaging/linux/build_deb.sh` |
+| **Linux Portable** | `LibreQuad-0.2.0-x86_64.AppImage` (ejecutable autónomo) | `bash packaging/linux/build_appimage.sh` |
 | **Windows 10 / 11** | `LibreQuad-Setup.exe` (Inno Setup) y `.zip` portable | `pwsh packaging/windows/build_windows.ps1` |
-| **macOS** | `LibreQuad-0.1.0-macOS.dmg` (`LibreQuad.app`) | `bash packaging/macos/build_dmg.sh` |
+| **macOS** | `LibreQuad-0.2.0-macOS.dmg` (`LibreQuad.app`) | `bash packaging/macos/build_dmg.sh` |
 
 ### Ejecución desde Código Fuente
 
