@@ -65,15 +65,21 @@ jobs:
 
       - name: Install build dependencies & appimagetool
         run: |
-          sudo apt-get update
+          sudo apt-get update || true
           sudo apt-get install -y dpkg-dev file desktop-file-utils libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
-          python -m venv .venv
-          .venv/bin/pip install --upgrade pip pyinstaller
-          .venv/bin/pip install -e ".[gui,raw,ai]"
-          curl -fsSL -o /tmp/appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x /tmp/appimagetool
-          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+          python -m pip install --upgrade pip pyinstaller
+          python -m pip install -e ".[gui,ai]"
+          python -m pip install -e ".[raw]" || echo "Optional [raw] wheel unavailable on runner, using built-in RAW/Pillow fallback"
+          if curl -fsSL --retry 3 -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage \
+            || curl -fsSL --retry 3 -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage; then
+            chmod +x /tmp/appimagetool
+            sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+          else
+            rm -f /tmp/appimagetool
+            echo "appimagetool CDN unavailable; build_appimage.sh will use built-in portable AppImage packager"
+          fi
 
       - name: Build Ubuntu/Debian .deb & Portable .AppImage
         run: |
