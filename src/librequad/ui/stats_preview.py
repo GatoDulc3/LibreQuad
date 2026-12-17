@@ -171,19 +171,6 @@ class AccumulationPlotWidget(QtWidgets.QWidget):
         painter.end()
 
 
-class _NumericTableItem(QtWidgets.QTableWidgetItem):
-    """Table item that sorts numerically by `sort_value` when provided."""
-
-    def __init__(self, text: str, sort_value: float | None = None) -> None:
-        super().__init__(text)
-        self._sort_value = sort_value
-
-    def __lt__(self, other: QtWidgets.QTableWidgetItem) -> bool:
-        if isinstance(other, _NumericTableItem) and self._sort_value is not None and other._sort_value is not None:
-            return self._sort_value < other._sort_value
-        return super().__lt__(other)
-
-
 class StatsPreviewDialog(QtWidgets.QDialog):
     """Modal/non-modal live 3-Domain summary table and species stabilization curve dialog."""
 
@@ -326,23 +313,23 @@ class StatsPreviewDialog(QtWidgets.QDialog):
                 if row_s.domain == EcologicalDomain.SUBSTRATE
                 else "TWS"
             )
+            edit_role = qenum(QtCore.Qt, "ItemDataRole", "EditRole")
+            pts_item = QtWidgets.QTableWidgetItem()
+            pts_item.setData(edit_role, int(row_s.total_count))
             items = [
-                _NumericTableItem(row_s.code),
-                _NumericTableItem(row_s.name),
-                _NumericTableItem(dom_txt),
-                _NumericTableItem(str(row_s.total_count), float(row_s.total_count)),
-                _NumericTableItem(
-                    f"{row_s.mean_valid_pct:.2f}%" if row_s.domain != EcologicalDomain.EXCLUDED else "—",
-                    row_s.mean_valid_pct if row_s.domain != EcologicalDomain.EXCLUDED else -1.0,
+                QtWidgets.QTableWidgetItem(row_s.code),
+                QtWidgets.QTableWidgetItem(row_s.name),
+                QtWidgets.QTableWidgetItem(dom_txt),
+                pts_item,
+                QtWidgets.QTableWidgetItem(
+                    f"{row_s.mean_valid_pct:.2f}%" if row_s.domain != EcologicalDomain.EXCLUDED else "—"
                 ),
-                _NumericTableItem(
-                    f"{row_s.sd_valid_pct:.2f}" if row_s.domain != EcologicalDomain.EXCLUDED else "—",
-                    row_s.sd_valid_pct if row_s.domain != EcologicalDomain.EXCLUDED else -1.0,
+                QtWidgets.QTableWidgetItem(
+                    f"{row_s.sd_valid_pct:.2f}" if row_s.domain != EcologicalDomain.EXCLUDED else "—"
                 ),
-                _NumericTableItem(f"{row_s.freq_occ_pct:.1f}%", row_s.freq_occ_pct),
-                _NumericTableItem(
-                    f"{row_s.mean_biotic_pct:.2f}%" if row_s.domain == EcologicalDomain.BIOTIC else "—",
-                    row_s.mean_biotic_pct if row_s.domain == EcologicalDomain.BIOTIC else -1.0,
+                QtWidgets.QTableWidgetItem(f"{row_s.freq_occ_pct:.1f}%"),
+                QtWidgets.QTableWidgetItem(
+                    f"{row_s.mean_biotic_pct:.2f}%" if row_s.domain == EcologicalDomain.BIOTIC else "—"
                 ),
             ]
             for c_idx, item in enumerate(items):
