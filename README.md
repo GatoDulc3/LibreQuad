@@ -22,10 +22,10 @@ Descarga el instalador para tu sistema operativo desde [**GitHub Releases**](htt
 
 | Plataforma | Paquete de Doble Clic | Comando de compilación local |
 | :--- | :--- | :--- |
-| **Ubuntu / Debian / Mint** | `librequad_0.3.0_all.deb` (menú + asociación `.cpc` / `.lquad.json`) | `bash packaging/linux/build_deb.sh` |
-| **Linux Portable** | `LibreQuad-0.3.0-x86_64.AppImage` (ejecutable autónomo) | `bash packaging/linux/build_appimage.sh` |
+| **Ubuntu / Debian / Mint** | `librequad_0.3.1_all.deb` (menú + asociación `.cpc` / `.lquad.json`) | `bash packaging/linux/build_deb.sh` |
+| **Linux Portable** | `LibreQuad-0.3.1-x86_64.AppImage` (ejecutable autónomo) | `bash packaging/linux/build_appimage.sh` |
 | **Windows 10 / 11** | `LibreQuad-Setup.exe` (Inno Setup) y `.zip` portable | `pwsh packaging/windows/build_windows.ps1` |
-| **macOS** | `LibreQuad-0.3.0-macOS.dmg` (`LibreQuad.app`) | `bash packaging/macos/build_dmg.sh` |
+| **macOS** | `LibreQuad-0.3.1-macOS.dmg` (`LibreQuad.app`) | `bash packaging/macos/build_dmg.sh` |
 
 ### Ejecución desde Código Fuente
 

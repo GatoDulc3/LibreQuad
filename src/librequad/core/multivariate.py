@@ -179,8 +179,107 @@ class UpgmaResult:
 
 
 @dataclass
+class NmdsResult:
+    """Non-Metric Multidimensional Scaling (Kruskal Stress-1) result + Shepard diagnostics."""
+
+    distance_method: str
+    n_components: int
+    sample_ids: list[str]
+    groups: list[str]
+    variable_codes: list[str]
+    variable_names: list[str]
+    scores: np.ndarray  # shape (N, K), centered and rotated to principal axes
+    stress: float  # Kruskal Stress-1
+    nonmetric_r2: float  # 1 - stress^2
+    linear_r2: float  # squared Pearson r between ordination distances and isotonic disparities
+    n_iter: int
+    converged: bool
+    shepard_observed: np.ndarray  # shape (M,) sorted ascending observed dissimilarities
+    shepard_ordination: np.ndarray  # shape (M,) corresponding ordination Euclidean distances
+    shepard_fitted: np.ndarray  # shape (M,) monotone isotonic disparities (d-hat)
+    wa_scores: np.ndarray | None = None  # shape (P, K) weighted-average species scores
+    species_weights: np.ndarray | None = None  # shape (P,) relative total abundance
+
+    @property
+    def n_axes(self) -> int:
+        return int(self.scores.shape[1])
+
+    def top_variable_indices(self, axis_x: int = 0, axis_y: int = 1, limit: int = 8) -> list[int]:
+        """Return indices of the top weighted-average species vectors on the `(axis_x, axis_y)` plane."""
+        if self.wa_scores is None or len(self.variable_codes) == 0 or limit <= 0 or self.n_axes == 0:
+            return []
+        ax = min(max(0, axis_x), self.n_axes - 1)
+        ay = min(max(0, axis_y), self.n_axes - 1)
+        spread = (self.wa_scores[:, ax] ** 2) + (self.wa_scores[:, ay] ** 2 if ay != ax else 0.0)
+        if self.species_weights is not None:
+            spread = spread * np.sqrt(np.maximum(self.species_weights, 0.0))
+        order = np.argsort(-spread, kind="mergesort")
+        return [int(idx) for idx in order[: min(limit, len(self.variable_codes))] if spread[idx] > 1e-15]
+
+
+@dataclass
+class CaResult:
+    """Correspondence Analysis (CA) unimodal ordination via SVD of standardized chi-square residuals."""
+
+    transform: str
+    used_fallback_raw: bool
+    sample_ids: list[str]
+    groups: list[str]
+    variable_codes: list[str]
+    variable_names: list[str]
+    total_inertia: float
+    eigenvalues: np.ndarray  # positive principal inertias, shape (K,)
+    explained_inertia_pct: np.ndarray  # shape (K,)
+    cumulative_inertia_pct: np.ndarray  # shape (K,)
+    sample_scores: np.ndarray  # shape (N, K) principal site scores (scaling 1)
+    species_scores: np.ndarray  # shape (P, K) standard species scores (scaling 1)
+    species_weights: np.ndarray  # shape (P,) column masses
+
+    @property
+    def n_axes(self) -> int:
+        return int(self.sample_scores.shape[1])
+
+    def top_variable_indices(self, axis_x: int = 0, axis_y: int = 1, limit: int = 8) -> list[int]:
+        """Return indices of the most influential species on the `(axis_x, axis_y)` CA plane."""
+        p = len(self.variable_codes)
+        if p == 0 or limit <= 0 or self.n_axes == 0:
+            return []
+        ax = min(max(0, axis_x), self.n_axes - 1)
+        ay = min(max(0, axis_y), self.n_axes - 1)
+        wx = float(self.eigenvalues[ax]) if ax < len(self.eigenvalues) and self.eigenvalues[ax] > 0 else 1.0
+        wy = float(self.eigenvalues[ay]) if (ay != ax and ay < len(self.eigenvalues) and self.eigenvalues[ay] > 0) else 0.0
+        contrib = self.species_weights * (
+            wx * (self.species_scores[:, ax] ** 2)
+            + (wy * (self.species_scores[:, ay] ** 2) if ay != ax else 0.0)
+        )
+        order = np.argsort(-contrib, kind="mergesort")
+        return [int(idx) for idx in order[: min(limit, p)] if contrib[idx] > 1e-15]
+
+
+@dataclass
+class RankAbundanceCurve:
+    """Single group's Rank-Abundance (Whittaker) and k-Dominance cumulative profile."""
+
+    group_name: str
+    sample_count: int
+    ranks: list[int]  # 1..S
+    variable_codes: list[str]
+    variable_names: list[str]
+    relative_abundance_pct: np.ndarray  # shape (S,), descending, sums to 100
+    cumulative_pct: np.ndarray  # shape (S,), ascending to 100 (k-dominance)
+
+
+@dataclass
+class RankAbundanceResult:
+    """Rank-Abundance and k-Dominance curves across active groups plus global community curve."""
+
+    group_curves: list[RankAbundanceCurve]
+    global_curve: RankAbundanceCurve | None = None
+
+
+@dataclass
 class MultivariateSuiteReport:
-    """Combined multivariate ecological report (Matrix + PCA + Dissimilarity + PCoA + UPGMA)."""
+    """Combined multivariate ecological report (Matrix + PCA + Dissimilarity + PCoA + NMDS + CA + UPGMA + Rank-Abundance)."""
 
     matrix: MultivariateMatrix
     pca: PcaResult
@@ -188,6 +287,12 @@ class MultivariateSuiteReport:
     dissimilarity_matrix: np.ndarray
     pcoa: PcoaResult
     upgma: UpgmaResult
+    nmds: NmdsResult | None = None
+    ca: CaResult | None = None
+    rank_abundance: RankAbundanceResult | None = None
+    transform_applied: str = "hellinger"
+    effective_dissimilarity_method: str = "bray_curtis"
+    zscore_distance_fallback: bool = False
 
 
 
@@ -415,7 +520,18 @@ def build_multivariate_matrix(
 
 
 def apply_matrix_transform(values: np.ndarray, transform: str = "hellinger") -> np.ndarray:
-    """Apply ecological pre-transformation to an N x P matrix (`hellinger`, `raw`, `log1p`, `zscore`)."""
+    """Apply ecological pre-transformation to an N x P matrix.
+
+    Supported transforms:
+    - `hellinger`: sqrt(x_ij / sum_j x_ij) (Legendre & Gallagher, 2001)
+    - `raw`: untransformed matrix
+    - `sqrt`: square-root transformation sqrt(max(x, 0))
+    - `fourth_root`: fourth-root transformation max(x, 0)^(1/4) (PRIMER-e standard)
+    - `log1p`: natural log(max(x, 0) + 1)
+    - `wisconsin`: double standardization (species divided by max, then sites divided by total)
+    - `presence_absence`: binary 0/1 presence-absence
+    - `zscore`: column-wise standardization (mean 0, sample SD 1)
+    """
     X = np.asarray(values, dtype=np.float64)
     mode = transform.strip().lower()
     if mode == "raw":
@@ -426,8 +542,22 @@ def apply_matrix_transform(values: np.ndarray, transform: str = "hellinger") -> 
         safe_sums = np.where(row_sums > 1e-15, row_sums, 1.0)
         props = np.where(row_sums > 1e-15, non_neg / safe_sums, 0.0)
         return np.sqrt(props)
+    if mode == "sqrt":
+        return np.sqrt(np.maximum(X, 0.0))
+    if mode == "fourth_root":
+        return np.power(np.maximum(X, 0.0), 0.25)
     if mode == "log1p":
         return np.log1p(np.maximum(X, 0.0))
+    if mode == "wisconsin":
+        non_neg = np.maximum(X, 0.0)
+        col_max = non_neg.max(axis=0, keepdims=True)
+        safe_cmax = np.where(col_max > 1e-15, col_max, 1.0)
+        sp_norm = np.where(col_max > 1e-15, non_neg / safe_cmax, 0.0)
+        row_sums = sp_norm.sum(axis=1, keepdims=True)
+        safe_rsum = np.where(row_sums > 1e-15, row_sums, 1.0)
+        return np.where(row_sums > 1e-15, sp_norm / safe_rsum, 0.0)
+    if mode == "presence_absence":
+        return (X > 0.0).astype(np.float64)
     if mode == "zscore":
         if X.shape[0] <= 1:
             return np.zeros_like(X)
@@ -794,6 +924,413 @@ def compute_convex_hull(points: Sequence[tuple[float, float]]) -> list[tuple[flo
     return lower[:-1] + upper[:-1]
 
 
+def _pava_nondecreasing(y: np.ndarray) -> np.ndarray:
+    """Pool Adjacent Violators Algorithm (PAVA) for exact non-decreasing isotonic regression in O(M)."""
+    m = len(y)
+    if m == 0:
+        return np.zeros(0, dtype=np.float64)
+    # Stack of [sum_val, count]
+    blocks: list[list[float]] = []
+    for val in y:
+        blocks.append([float(val), 1.0])
+        while len(blocks) >= 2:
+            b_prev = blocks[-2]
+            b_curr = blocks[-1]
+            if (b_prev[0] / b_prev[1]) > (b_curr[0] / b_curr[1]):
+                b_prev[0] += b_curr[0]
+                b_prev[1] += b_curr[1]
+                blocks.pop()
+            else:
+                break
+    out = np.empty(m, dtype=np.float64)
+    pos = 0
+    for s_val, cnt in blocks:
+        n_c = int(cnt)
+        avg = max(0.0, s_val / cnt)
+        out[pos : pos + n_c] = avg
+        pos += n_c
+    return out
+
+
+def compute_nmds(
+    dissimilarity_matrix: np.ndarray,
+    *,
+    sample_ids: Sequence[str],
+    groups: Sequence[str],
+    n_components: int = 2,
+    distance_method: str = "bray_curtis",
+    raw_matrix: MultivariateMatrix | None = None,
+    n_init: int = 8,
+    max_iter: int = 200,
+    tol: float = 1e-5,
+    seed: int = 42,
+) -> NmdsResult:
+    """Compute Kruskal's Non-Metric Multidimensional Scaling (Stress-1) via PAVA + SMACOF majorization.
+
+    Initializes from PCoA plus deterministic random starts, selects the lowest Stress-1 solution,
+    rotates the final configuration to its principal axes (`vegan::metaMDS` convention), and
+    computes Shepard diagram diagnostics and weighted-average species scores (`wascores`).
+    """
+    D = np.asarray(dissimilarity_matrix, dtype=np.float64)
+    n = D.shape[0]
+    if n < 2 or D.shape[1] != n:
+        raise ValueError("NMDS requires at least a 2x2 symmetric dissimilarity matrix.")
+
+    k = max(1, min(int(n_components), n - 1))
+    D_sym = np.maximum(0.0, 0.5 * (D + D.T))
+    np.fill_diagonal(D_sym, 0.0)
+
+    tri_i, tri_j = np.triu_indices(n, k=1)
+    d_obs = D_sym[tri_i, tri_j]
+    m_pairs = len(d_obs)
+
+    # Degenerate case: all samples identical
+    if m_pairs == 0 or float(np.max(d_obs)) <= 1e-12:
+        zeros_scores = np.zeros((n, k), dtype=np.float64)
+        wa_scores = (
+            np.zeros((raw_matrix.n_variables, k), dtype=np.float64)
+            if (raw_matrix is not None and raw_matrix.n_variables > 0)
+            else None
+        )
+        sp_weights = (
+            np.zeros(raw_matrix.n_variables, dtype=np.float64)
+            if (raw_matrix is not None and raw_matrix.n_variables > 0)
+            else None
+        )
+        return NmdsResult(
+            distance_method=distance_method,
+            n_components=k,
+            sample_ids=list(sample_ids),
+            groups=list(groups),
+            variable_codes=list(raw_matrix.variable_codes) if raw_matrix is not None else [],
+            variable_names=list(raw_matrix.variable_names) if raw_matrix is not None else [],
+            scores=zeros_scores,
+            stress=0.0,
+            nonmetric_r2=1.0,
+            linear_r2=1.0,
+            n_iter=0,
+            converged=True,
+            shepard_observed=np.sort(d_obs),
+            shepard_ordination=np.zeros(m_pairs, dtype=np.float64),
+            shepard_fitted=np.zeros(m_pairs, dtype=np.float64),
+            wa_scores=wa_scores,
+            species_weights=sp_weights,
+        )
+
+    target_rms = float(np.sqrt(np.mean(d_obs**2)))
+    if target_rms <= 1e-12:
+        target_rms = 1.0
+
+    # Build deterministic initial configurations: start 0 = PCoA, starts 1..n_init-1 = seeded random
+    rng = np.random.default_rng(seed)
+    pcoa_init_res = compute_pcoa(D_sym, sample_ids=sample_ids, groups=groups, distance_method=distance_method)
+    pcoa_x0 = np.zeros((n, k), dtype=np.float64)
+    take_k = min(k, pcoa_init_res.scores.shape[1])
+    pcoa_x0[:, :take_k] = pcoa_init_res.scores[:, :take_k]
+    if take_k < k:
+        pcoa_x0[:, take_k:] = rng.normal(0.0, 0.05 * target_rms, size=(n, k - take_k))
+
+    inits: list[np.ndarray] = [pcoa_x0]
+    for _ in range(max(0, int(n_init) - 1)):
+        inits.append(rng.normal(0.0, target_rms, size=(n, k)))
+
+    def _fit_isotonic(d_ord: np.ndarray) -> tuple[np.ndarray, float, np.ndarray]:
+        # Kruskal primary approach to ties: break ties in d_obs by current d_ord
+        order = np.lexsort((d_ord, d_obs))
+        d_ord_sorted = d_ord[order]
+        d_hat_sorted = _pava_nondecreasing(d_ord_sorted)
+        d_hat = np.empty_like(d_ord)
+        d_hat[order] = d_hat_sorted
+        denom = float(np.sum(d_ord**2))
+        if denom <= 1e-24:
+            return d_hat, 1.0, order
+        stress = math.sqrt(max(0.0, float(np.sum((d_ord - d_hat) ** 2)) / denom))
+        return d_hat, stress, order
+
+    best_x = pcoa_x0.copy()
+    best_stress = math.inf
+    best_iter = 0
+    best_conv = False
+
+    for x0 in inits:
+        X = x0 - x0.mean(axis=0, keepdims=True)
+        diff = X[:, None, :] - X[None, :, :]
+        dist_mat = np.sqrt(np.maximum(0.0, np.sum(diff * diff, axis=2)))
+        rms = float(np.sqrt(np.mean(dist_mat[tri_i, tri_j] ** 2)))
+        if rms > 1e-12:
+            X *= target_rms / rms
+        else:
+            X = rng.normal(0.0, target_rms, size=(n, k))
+            X -= X.mean(axis=0, keepdims=True)
+
+        prev_stress = math.inf
+        converged = False
+        it_done = 0
+
+        for it in range(1, max(1, int(max_iter)) + 1):
+            it_done = it
+            diff = X[:, None, :] - X[None, :, :]
+            dist_mat = np.sqrt(np.maximum(0.0, np.sum(diff * diff, axis=2)))
+            d_ord = dist_mat[tri_i, tri_j]
+
+            d_hat, stress, _order = _fit_isotonic(d_ord)
+            if stress <= 1e-9 or abs(prev_stress - stress) < tol:
+                converged = True
+                prev_stress = stress
+                break
+            prev_stress = stress
+
+            # Guttman transform B(X) using isotonic disparities d_hat
+            d_hat_mat = np.zeros((n, n), dtype=np.float64)
+            d_hat_mat[tri_i, tri_j] = d_hat
+            d_hat_mat[tri_j, tri_i] = d_hat
+
+            safe_d = np.where(dist_mat > 1e-12, dist_mat, 1.0)
+            B = np.where(dist_mat > 1e-12, -d_hat_mat / safe_d, 0.0)
+            np.fill_diagonal(B, 0.0)
+            np.fill_diagonal(B, -np.sum(B, axis=1))
+
+            X = (B @ X) / float(n)
+            X -= X.mean(axis=0, keepdims=True)
+            # Rescale to maintain numerical scale
+            diff_new = X[:, None, :] - X[None, :, :]
+            d_new_pairs = np.sqrt(np.maximum(0.0, np.sum(diff_new * diff_new, axis=2)))[tri_i, tri_j]
+            rms_new = float(np.sqrt(np.mean(d_new_pairs**2)))
+            if rms_new > 1e-12:
+                X *= target_rms / rms_new
+
+        # Evaluate final stress of this restart
+        diff = X[:, None, :] - X[None, :, :]
+        d_ord_final = np.sqrt(np.maximum(0.0, np.sum(diff * diff, axis=2)))[tri_i, tri_j]
+        _, final_stress, _ = _fit_isotonic(d_ord_final)
+
+        if final_stress < best_stress - 1e-12:
+            best_stress = final_stress
+            best_x = X.copy()
+            best_iter = it_done
+            best_conv = converged
+
+    # Center and rotate best configuration to principal axes (vegan::metaMDS style)
+    Xc = best_x - best_x.mean(axis=0, keepdims=True)
+    U, S, _Vt = np.linalg.svd(Xc, full_matrices=False)
+    scores = U[:, :k] * S[:k][None, :]
+    if scores.shape[1] < k:
+        pad = np.zeros((n, k - scores.shape[1]), dtype=np.float64)
+        scores = np.hstack([scores, pad])
+    for ax in range(k):
+        i_max = int(np.argmax(np.abs(scores[:, ax])))
+        if scores[i_max, ax] < 0.0:
+            scores[:, ax] *= -1.0
+
+    # Final Shepard diagram diagnostics
+    diff = scores[:, None, :] - scores[None, :, :]
+    d_ord_final = np.sqrt(np.maximum(0.0, np.sum(diff * diff, axis=2)))[tri_i, tri_j]
+    d_hat_final, stress_final, shep_order = _fit_isotonic(d_ord_final)
+    shep_obs = d_obs[shep_order]
+    shep_ord = d_ord_final[shep_order]
+    shep_fit = d_hat_final[shep_order]
+
+    nonmetric_r2 = max(0.0, min(1.0, 1.0 - stress_final**2))
+    std_ord = float(np.std(shep_ord))
+    std_fit = float(np.std(shep_fit))
+    if std_ord > 1e-15 and std_fit > 1e-15:
+        r_lin = float(np.corrcoef(shep_ord, shep_fit)[0, 1])
+        linear_r2 = max(0.0, min(1.0, r_lin * r_lin))
+    else:
+        linear_r2 = 1.0 if stress_final < 1e-6 else 0.0
+
+    var_codes: list[str] = []
+    var_names: list[str] = []
+    wa_scores: np.ndarray | None = None
+    sp_weights: np.ndarray | None = None
+    if raw_matrix is not None and raw_matrix.n_samples == n and raw_matrix.n_variables > 0:
+        var_codes = list(raw_matrix.variable_codes)
+        var_names = list(raw_matrix.variable_names)
+        W = np.maximum(raw_matrix.values, 0.0)
+        col_sums = W.sum(axis=0)
+        tot_w = float(col_sums.sum())
+        sp_weights = (col_sums / tot_w) if tot_w > 1e-15 else np.zeros_like(col_sums)
+        safe_col_sums = np.where(col_sums > 1e-15, col_sums, 1.0)
+        wa = (W.T @ scores) / safe_col_sums[:, None]
+        wa[col_sums <= 1e-15, :] = 0.0
+        wa_scores = wa
+
+    return NmdsResult(
+        distance_method=distance_method,
+        n_components=k,
+        sample_ids=list(sample_ids),
+        groups=list(groups),
+        variable_codes=var_codes,
+        variable_names=var_names,
+        scores=scores,
+        stress=stress_final,
+        nonmetric_r2=nonmetric_r2,
+        linear_r2=linear_r2,
+        n_iter=best_iter,
+        converged=best_conv,
+        shepard_observed=shep_obs,
+        shepard_ordination=shep_ord,
+        shepard_fitted=shep_fit,
+        wa_scores=wa_scores,
+        species_weights=sp_weights,
+    )
+
+
+def compute_ca(
+    matrix: MultivariateMatrix,
+    *,
+    transform: str = "raw",
+) -> CaResult:
+    """Compute Correspondence Analysis (CA) via SVD of standardized chi-square residuals (Scaling 1)."""
+    if matrix.n_samples < 2:
+        raise ValueError("CA requires at least 2 active samples with valid data.")
+    if matrix.n_variables < 1:
+        raise ValueError("CA requires at least 1 non-empty taxon/variable.")
+
+    mode = transform.strip().lower()
+    used_fallback = False
+    if mode == "zscore":
+        # CA requires non-negative contingency-like entries; fall back gracefully to raw values
+        Y = np.maximum(matrix.values, 0.0)
+        used_fallback = True
+    else:
+        Y = np.maximum(apply_matrix_transform(matrix.values, transform=mode), 0.0)
+
+    n, p = Y.shape
+    total = float(np.sum(Y))
+    if total <= 1e-15 or p < 2:
+        return CaResult(
+            transform=mode,
+            used_fallback_raw=used_fallback,
+            sample_ids=list(matrix.sample_ids),
+            groups=list(matrix.groups),
+            variable_codes=list(matrix.variable_codes),
+            variable_names=list(matrix.variable_names),
+            total_inertia=0.0,
+            eigenvalues=np.zeros(1, dtype=np.float64),
+            explained_inertia_pct=np.zeros(1, dtype=np.float64),
+            cumulative_inertia_pct=np.zeros(1, dtype=np.float64),
+            sample_scores=np.zeros((n, 1), dtype=np.float64),
+            species_scores=np.zeros((p, 1), dtype=np.float64),
+            species_weights=np.zeros(p, dtype=np.float64),
+        )
+
+    P_mat = Y / total
+    r = P_mat.sum(axis=1)  # row masses
+    c = P_mat.sum(axis=0)  # column masses
+    r_inv_sqrt = np.where(r > 1e-15, 1.0 / np.sqrt(np.where(r > 1e-15, r, 1.0)), 0.0)
+    c_inv_sqrt = np.where(c > 1e-15, 1.0 / np.sqrt(np.where(c > 1e-15, c, 1.0)), 0.0)
+
+    expected = np.outer(r, c)
+    Q = (P_mat - expected) * r_inv_sqrt[:, None] * c_inv_sqrt[None, :]
+
+    U, S, Vt = np.linalg.svd(Q, full_matrices=False)
+    eigs_all = S**2
+    tol = max(1e-12, float(np.max(eigs_all)) * 1e-10) if eigs_all.size > 0 else 1e-12
+    # Maximum meaningful CA rank is min(N, P) - 1
+    max_rank = max(1, min(n, p) - 1)
+    pos_mask = eigs_all > tol
+    pos_indices = np.where(pos_mask)[0][:max_rank]
+
+    if pos_indices.size == 0:
+        return CaResult(
+            transform=mode,
+            used_fallback_raw=used_fallback,
+            sample_ids=list(matrix.sample_ids),
+            groups=list(matrix.groups),
+            variable_codes=list(matrix.variable_codes),
+            variable_names=list(matrix.variable_names),
+            total_inertia=0.0,
+            eigenvalues=np.zeros(1, dtype=np.float64),
+            explained_inertia_pct=np.zeros(1, dtype=np.float64),
+            cumulative_inertia_pct=np.zeros(1, dtype=np.float64),
+            sample_scores=np.zeros((n, 1), dtype=np.float64),
+            species_scores=np.zeros((p, 1), dtype=np.float64),
+            species_weights=c.copy(),
+        )
+
+    eigs = eigs_all[pos_indices]
+    s_pos = S[pos_indices]
+    U_pos = U[:, pos_indices].copy()
+    V_pos = Vt[pos_indices, :].T.copy()
+
+    # Deterministic axis orientation
+    for k_idx in range(V_pos.shape[1]):
+        j_max = int(np.argmax(np.abs(V_pos[:, k_idx])))
+        if V_pos[j_max, k_idx] < 0.0:
+            V_pos[:, k_idx] *= -1.0
+            U_pos[:, k_idx] *= -1.0
+
+    total_inertia = float(np.sum(eigs))
+    explained_pct = (eigs / total_inertia) * 100.0 if total_inertia > 1e-15 else np.zeros_like(eigs)
+    cumulative_pct = np.cumsum(explained_pct)
+
+    # Scaling 1: principal site scores (preserve chi-square distances between sites) & standard species scores
+    sample_scores = (r_inv_sqrt[:, None] * U_pos) * s_pos[None, :]
+    species_scores = c_inv_sqrt[:, None] * V_pos
+
+    return CaResult(
+        transform=mode,
+        used_fallback_raw=used_fallback,
+        sample_ids=list(matrix.sample_ids),
+        groups=list(matrix.groups),
+        variable_codes=list(matrix.variable_codes),
+        variable_names=list(matrix.variable_names),
+        total_inertia=total_inertia,
+        eigenvalues=eigs,
+        explained_inertia_pct=explained_pct,
+        cumulative_inertia_pct=cumulative_pct,
+        sample_scores=sample_scores,
+        species_scores=species_scores,
+        species_weights=c.copy(),
+    )
+
+
+def compute_rank_abundance(matrix: MultivariateMatrix) -> RankAbundanceResult:
+    """Compute Rank-Abundance (Whittaker) and cumulative k-Dominance curves per group and globally."""
+    X = np.maximum(matrix.values, 0.0)
+    n, p = X.shape
+    if n == 0 or p == 0:
+        return RankAbundanceResult(group_curves=[], global_curve=None)
+
+    def _build_curve(label: str, rows_idx: list[int]) -> RankAbundanceCurve | None:
+        sub = X[rows_idx, :]
+        mean_abund = sub.mean(axis=0)
+        tot = float(np.sum(mean_abund))
+        if tot <= 1e-15:
+            return None
+        rel_pct = (mean_abund / tot) * 100.0
+        pos_idx = [j for j in range(p) if rel_pct[j] > 1e-12]
+        if not pos_idx:
+            return None
+        pos_idx.sort(key=lambda j: (-float(rel_pct[j]), matrix.variable_codes[j]))
+        sorted_rel = np.asarray([float(rel_pct[j]) for j in pos_idx], dtype=np.float64)
+        cum_pct = np.cumsum(sorted_rel)
+        return RankAbundanceCurve(
+            group_name=label,
+            sample_count=len(rows_idx),
+            ranks=list(range(1, len(pos_idx) + 1)),
+            variable_codes=[matrix.variable_codes[j] for j in pos_idx],
+            variable_names=[matrix.variable_names[j] for j in pos_idx],
+            relative_abundance_pct=sorted_rel,
+            cumulative_pct=cum_pct,
+        )
+
+    group_rows: dict[str, list[int]] = {}
+    for i, grp in enumerate(matrix.groups):
+        lbl = grp.strip() or "—"
+        group_rows.setdefault(lbl, []).append(i)
+
+    group_curves: list[RankAbundanceCurve] = []
+    for lbl, idxs in group_rows.items():
+        c = _build_curve(lbl, idxs)
+        if c is not None:
+            group_curves.append(c)
+
+    global_curve = _build_curve("Global", list(range(n)))
+    return RankAbundanceResult(group_curves=group_curves, global_curve=global_curve)
+
+
 def run_multivariate_suite(
     samples: Sequence[MultivariateSample],
     catalog: TaxonomyCatalog,
@@ -804,11 +1341,12 @@ def run_multivariate_suite(
     pca_transform: str = "hellinger",
     pca_scaling: int = 1,
     dissimilarity_method: str = "bray_curtis",
+    nmds_dimensions: int = 2,
     excluded_codes: Collection[str] = (),
     species_whitelist: Collection[str] | None = None,
     domain_overrides: Mapping[str, EcologicalDomain] | None = None,
 ) -> MultivariateSuiteReport:
-    """Build matrix and run PCA, Dissimilarity, PCoA, and UPGMA clustering in one cohesive pipeline."""
+    """Build matrix and run PCA, Dissimilarity, PCoA, NMDS, CA, UPGMA, and Rank-Abundance in one pipeline."""
     mat = build_multivariate_matrix(
         samples,
         catalog,
@@ -824,21 +1362,52 @@ def run_multivariate_suite(
     if mat.n_variables < 1:
         raise ValueError("At least 1 active taxon/category with non-zero cover is required.")
 
-    pca = compute_pca(mat, transform=pca_transform, scaling=pca_scaling)
-    dist = compute_dissimilarity_matrix(mat.values, method=dissimilarity_method)
+    transf_mode = pca_transform.strip().lower()
+    dist_mode = dissimilarity_method.strip().lower()
+
+    pca = compute_pca(mat, transform=transf_mode, scaling=pca_scaling)
+
+    # Apply the unified ecological transformation to distance-based analyses safely
+    zscore_fallback = False
+    eff_dist_method = dist_mode
+    if transf_mode == "zscore":
+        Y_dist = apply_matrix_transform(mat.values, "zscore")
+        if dist_mode != "euclidean":
+            eff_dist_method = "euclidean"
+            zscore_fallback = True
+        dist = compute_dissimilarity_matrix(Y_dist, method=eff_dist_method)
+    elif transf_mode == "hellinger" and dist_mode == "hellinger":
+        # Avoid double Hellinger transform: Euclidean distance on Hellinger-transformed matrix IS exact Hellinger distance
+        Y_dist = apply_matrix_transform(mat.values, "hellinger")
+        dist = compute_dissimilarity_matrix(Y_dist, method="euclidean")
+    else:
+        Y_dist = apply_matrix_transform(mat.values, transf_mode)
+        dist = compute_dissimilarity_matrix(Y_dist, method=eff_dist_method)
+
     pcoa = compute_pcoa(
         dist,
         sample_ids=mat.sample_ids,
         groups=mat.groups,
-        distance_method=dissimilarity_method,
+        distance_method=eff_dist_method,
         raw_matrix=mat,
     )
+    nmds = compute_nmds(
+        dist,
+        sample_ids=mat.sample_ids,
+        groups=mat.groups,
+        n_components=nmds_dimensions,
+        distance_method=eff_dist_method,
+        raw_matrix=mat,
+    )
+    ca = compute_ca(mat, transform=transf_mode)
     upgma = compute_upgma(
         dist,
         sample_ids=mat.sample_ids,
         groups=mat.groups,
-        distance_method=dissimilarity_method,
+        distance_method=eff_dist_method,
     )
+    rank_abund = compute_rank_abundance(mat)
+
     return MultivariateSuiteReport(
         matrix=mat,
         pca=pca,
@@ -846,6 +1415,12 @@ def run_multivariate_suite(
         dissimilarity_matrix=dist,
         pcoa=pcoa,
         upgma=upgma,
+        nmds=nmds,
+        ca=ca,
+        rank_abundance=rank_abund,
+        transform_applied=transf_mode,
+        effective_dissimilarity_method=eff_dist_method,
+        zscore_distance_fallback=zscore_fallback,
     )
 
 

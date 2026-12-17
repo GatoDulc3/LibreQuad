@@ -25,7 +25,9 @@ from librequad.core.multivariate import (
 from librequad.i18n import get_language, tr
 from librequad.ui.dialogs.multivariate_plots import (
     DendrogramHeatmapWidget,
+    NmdsCompositeWidget,
     OrdinationBiplotWidget,
+    RankAbundanceKDomWidget,
     ScreePlotWidget,
     _ExportablePlotWidget,
 )
@@ -245,7 +247,11 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
         self._cmb_transform = QtWidgets.QComboBox()
         self._cmb_transform.addItem(tr("mv.transf_hellinger"), "hellinger")
         self._cmb_transform.addItem(tr("mv.transf_raw"), "raw")
+        self._cmb_transform.addItem(tr("mv.transf_sqrt"), "sqrt")
+        self._cmb_transform.addItem(tr("mv.transf_fourth_root"), "fourth_root")
         self._cmb_transform.addItem(tr("mv.transf_log1p"), "log1p")
+        self._cmb_transform.addItem(tr("mv.transf_wisconsin"), "wisconsin")
+        self._cmb_transform.addItem(tr("mv.transf_pa"), "presence_absence")
         self._cmb_transform.addItem(tr("mv.transf_zscore"), "zscore")
 
         self._cmb_distance = QtWidgets.QComboBox()
@@ -276,7 +282,7 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
         params_grid.addWidget(QtWidgets.QLabel(tr("mv.lbl_axes")), 0, 6)
         params_grid.addWidget(self._cmb_axes, 0, 7)
 
-        params_grid.addWidget(QtWidgets.QLabel(tr("mv.lbl_pca_transf")), 1, 0)
+        params_grid.addWidget(QtWidgets.QLabel(tr("mv.lbl_transform")), 1, 0)
         params_grid.addWidget(self._cmb_transform, 1, 1)
         params_grid.addWidget(QtWidgets.QLabel(tr("mv.lbl_distance")), 1, 2)
         params_grid.addWidget(self._cmb_distance, 1, 3)
@@ -333,8 +339,54 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
         self._pca_plot.set_dark_mode(self._dark_mode)
         self._pcoa_plot = OrdinationBiplotWidget(self)
         self._pcoa_plot.set_dark_mode(self._dark_mode)
+
+        # NMDS tab: compact dimension selector (k=2 / k=3) + NMDS Biplot & Shepard Diagram
+        nmds_page = QtWidgets.QWidget()
+        nmds_lay = QtWidgets.QVBoxLayout(nmds_page)
+        nmds_lay.setContentsMargins(0, 4, 0, 0)
+        nmds_lay.setSpacing(4)
+        nmds_bar = QtWidgets.QHBoxLayout()
+        nmds_bar.setContentsMargins(6, 0, 6, 0)
+        nmds_bar.addWidget(QtWidgets.QLabel(tr("mv.nmds_dims_lbl")))
+        self._cmb_nmds_k = QtWidgets.QComboBox()
+        self._cmb_nmds_k.addItem("2D (k = 2)", 2)
+        self._cmb_nmds_k.addItem("3D (k = 3)", 3)
+        self._cmb_nmds_k.currentIndexChanged.connect(lambda _idx: self.recompute())
+        nmds_bar.addWidget(self._cmb_nmds_k)
+        nmds_bar.addStretch(1)
+        nmds_lay.addLayout(nmds_bar)
+        self._nmds_plot = NmdsCompositeWidget(nmds_page)
+        self._nmds_plot.set_dark_mode(self._dark_mode)
+        nmds_lay.addWidget(self._nmds_plot, 1)
+
+        # CA tab: Correspondence Analysis biplot
+        self._ca_plot = OrdinationBiplotWidget(self)
+        self._ca_plot.set_dark_mode(self._dark_mode)
+
+        # UPGMA cluster & dissimilarity heatmap
         self._cluster_plot = DendrogramHeatmapWidget(self)
         self._cluster_plot.set_dark_mode(self._dark_mode)
+
+        # Rank-Abundance (Whittaker) & k-Dominance tab
+        rank_page = QtWidgets.QWidget()
+        rank_lay = QtWidgets.QVBoxLayout(rank_page)
+        rank_lay.setContentsMargins(0, 4, 0, 0)
+        rank_lay.setSpacing(4)
+        rank_bar = QtWidgets.QHBoxLayout()
+        rank_bar.setContentsMargins(6, 0, 6, 0)
+        self._chk_rank_log = QtWidgets.QCheckBox(tr("mv.rank_log_scale"))
+        self._chk_rank_log.setChecked(True)
+        self._chk_rank_log.toggled.connect(lambda _v: self._refresh_visuals_only())
+        self._chk_rank_global = QtWidgets.QCheckBox(tr("mv.rank_show_global"))
+        self._chk_rank_global.setChecked(False)
+        self._chk_rank_global.toggled.connect(lambda _v: self._refresh_visuals_only())
+        rank_bar.addWidget(self._chk_rank_log)
+        rank_bar.addWidget(self._chk_rank_global)
+        rank_bar.addStretch(1)
+        rank_lay.addLayout(rank_bar)
+        self._rank_plot = RankAbundanceKDomWidget(rank_page)
+        self._rank_plot.set_dark_mode(self._dark_mode)
+        rank_lay.addWidget(self._rank_plot, 1)
 
         var_page = QtWidgets.QWidget()
         var_lay = QtWidgets.QVBoxLayout(var_page)
@@ -352,7 +404,10 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
 
         self._tabs.addTab(self._pca_plot, tr("mv.tab_pca"))
         self._tabs.addTab(self._pcoa_plot, tr("mv.tab_pcoa"))
+        self._tabs.addTab(nmds_page, tr("mv.tab_nmds"))
+        self._tabs.addTab(self._ca_plot, tr("mv.tab_ca"))
         self._tabs.addTab(self._cluster_plot, tr("mv.tab_cluster"))
+        self._tabs.addTab(rank_page, tr("mv.tab_rank"))
         self._tabs.addTab(var_page, tr("mv.tab_variance"))
         right_lay.addWidget(self._tabs, 1)
 
@@ -770,6 +825,7 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
         metric = str(self._cmb_metric.currentData())
         pca_transf = str(self._cmb_transform.currentData())
         dist_method = str(self._cmb_distance.currentData())
+        nmds_k = int(self._cmb_nmds_k.currentData() or 2)
         active_whitelist = (
             self._species_whitelist
             if (self._strict_whitelist_enabled and self._species_whitelist is not None)
@@ -785,6 +841,7 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
                 metric=metric,
                 pca_transform=pca_transf,
                 dissimilarity_method=dist_method,
+                nmds_dimensions=nmds_k,
                 excluded_codes=self._excluded_codes,
                 species_whitelist=active_whitelist,
                 domain_overrides=self._domain_overrides,
@@ -795,7 +852,10 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
             self._lbl_kpi.setText(msg)
             self._pca_plot.clear_plot(msg)
             self._pcoa_plot.clear_plot(msg)
+            self._nmds_plot.clear_plot(msg)
+            self._ca_plot.clear_plot(msg)
             self._cluster_plot.clear_plot(msg)
+            self._rank_plot.clear_plot(msg)
             self._scree_plot.clear_plot()
             self._tbl_scores.setRowCount(0)
             self._tbl_loadings.setRowCount(0)
@@ -824,21 +884,35 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
 
         pca_12 = float(rep.pca.cumulative_variance_pct[min(1, rep.pca.n_axes - 1)])
         pcoa_12 = float(rep.pcoa.cumulative_variance_pct[min(1, len(rep.pcoa.cumulative_variance_pct) - 1)])
+        dist_label = (
+            f"{tr('mv.dist_euclidean')} ({tr('mv.zscore_auto_note')})"
+            if rep.zscore_distance_fallback
+            else self._cmb_distance.currentText()
+        )
+        nmds_stress_str = f"{rep.nmds.stress:.4f}" if rep.nmds is not None else "—"
+        ca_12 = (
+            float(rep.ca.cumulative_inertia_pct[min(1, len(rep.ca.cumulative_inertia_pct) - 1)])
+            if rep.ca is not None and len(rep.ca.cumulative_inertia_pct) > 0
+            else 0.0
+        )
         self._lbl_kpi.setText(
             tr(
-                "mv.kpi_summary",
+                "mv.kpi_summary_ext",
                 n=rep.matrix.n_samples,
                 p=rep.matrix.n_variables,
                 pca_var=f"{pca_12:.1f}",
                 pcoa_var=f"{pcoa_12:.1f}",
-                dist=self._cmb_distance.currentText(),
+                nmds_stress=nmds_stress_str,
+                ca_var=f"{ca_12:.1f}",
+                dist=dist_label,
                 coph=f"{rep.upgma.cophenetic_correlation:.3f}",
             )
         )
 
         sub_meta = (
             f"{self._cmb_domain.currentText()} · {self._cmb_level.currentText()} · "
-            f"{self._cmb_metric.currentText()} (N={rep.matrix.n_samples}, P={rep.matrix.n_variables})"
+            f"{self._cmb_metric.currentText()} · {self._cmb_transform.currentText()} "
+            f"(N={rep.matrix.n_samples}, P={rep.matrix.n_variables})"
         )
         self._pca_plot.set_pca_data(
             rep.pca,
@@ -859,13 +933,64 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
             show_vectors=show_vec,
             show_hulls=show_hulls,
             show_labels=show_lbl,
-            title=f"PCoA — {self._cmb_distance.currentText()}",
+            title=f"PCoA — {dist_label}",
             subtitle=sub_meta,
         )
+        if rep.nmds is not None:
+            self._nmds_plot.set_nmds_data(
+                rep.nmds,
+                axis_x=ax,
+                axis_y=ay,
+                top_n_vectors=top_n,
+                show_vectors=show_vec,
+                show_hulls=show_hulls,
+                show_labels=show_lbl,
+                title=f"NMDS ({rep.nmds.n_components}D) — {dist_label}",
+                subtitle=sub_meta,
+            )
+        else:
+            self._nmds_plot.clear_plot(tr("mv.empty_hint"))
+
+        if rep.ca is not None:
+            ca_title = (
+                f"CA — {tr('mv.ca_fallback_note')}"
+                if rep.ca.used_fallback_raw
+                else f"CA — {self._cmb_transform.currentText()}"
+            )
+            self._ca_plot.set_ca_data(
+                rep.ca,
+                axis_x=ax,
+                axis_y=ay,
+                top_n_vectors=top_n,
+                show_vectors=show_vec,
+                show_hulls=show_hulls,
+                show_labels=show_lbl,
+                title=ca_title,
+                subtitle=f"{sub_meta} · {tr('mv.ca_inertia_lbl')}: {rep.ca.total_inertia:.3f}",
+            )
+        else:
+            self._ca_plot.clear_plot(tr("mv.empty_hint"))
+
         self._cluster_plot.set_upgma_data(
             rep.upgma,
-            title=f"{tr('mv.cluster_title')} ({self._cmb_distance.currentText()})",
+            title=f"{tr('mv.cluster_title')} ({dist_label})",
         )
+        if rep.rank_abundance is not None:
+            self._rank_plot.set_rank_data(
+                rep.rank_abundance,
+                log_scale=self._chk_rank_log.isChecked(),
+                show_labels=show_lbl,
+                show_global=self._chk_rank_global.isChecked(),
+                top_n_labels=min(top_n, 8),
+                title=tr("mv.rank_title"),
+                subtitle=(
+                    f"{self._cmb_domain.currentText()} · {self._cmb_level.currentText()} · "
+                    f"{self._cmb_metric.currentText()} (N={rep.matrix.n_samples}, P={rep.matrix.n_variables})"
+                ),
+            )
+        else:
+            self._rank_plot.clear_plot(tr("mv.empty_hint"))
+
         self._scree_plot.set_variance_data(
             [f"PC{k + 1}" for k in range(rep.pca.n_axes)],
             list(rep.pca.explained_variance_pct),
@@ -969,8 +1094,14 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
         if idx == 1:
             return self._pcoa_plot
         if idx == 2:
-            return self._cluster_plot
+            return self._nmds_plot
         if idx == 3:
+            return self._ca_plot
+        if idx == 4:
+            return self._cluster_plot
+        if idx == 5:
+            return self._rank_plot
+        if idx == 6:
             return self._scree_plot
         return self._pca_plot
 
@@ -995,7 +1126,8 @@ class MultivariateAnalysisDialog(QtWidgets.QDialog):
     def _on_export_plot_clicked(self) -> None:
         if self._report is None:
             return
-        tab_slug = ("pca", "pcoa", "upgma_heatmap", "scree")[min(3, max(0, self._tabs.currentIndex()))]
+        slugs = ("pca", "pcoa", "nmds", "ca", "upgma_heatmap", "rank_kdom", "scree")
+        tab_slug = slugs[min(len(slugs) - 1, max(0, self._tabs.currentIndex()))]
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
             tr("mv.export_plot"),

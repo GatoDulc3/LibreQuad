@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "librequad"
-version = "0.3.0"
+version = "0.3.1"
 description = "Free/Libre photoquadrat ecological analysis software compatible with CPCe (.cpc/.txt) and LibreOffice Calc (.ods)"
 readme = "README.md"
 license = "GPL-3.0-or-later"

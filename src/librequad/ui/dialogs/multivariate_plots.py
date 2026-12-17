@@ -12,8 +12,11 @@ import numpy as np
 from PIL import Image
 
 from librequad.core.multivariate import (
+    CaResult,
+    NmdsResult,
     PcaResult,
     PcoaResult,
+    RankAbundanceResult,
     UpgmaResult,
     compute_convex_hull,
 )
@@ -325,6 +328,96 @@ class OrdinationBiplotWidget(_ExportablePlotWidget):
                 ly = float(pcoa.wa_scores[j, ay]) if (pcoa.n_axes > ay and ay != ax) else 0.0
                 w_pct = float(pcoa.species_weights[j] * 100.0) if pcoa.species_weights is not None else 0.0
                 vecs.append((pcoa.variable_codes[j], pcoa.variable_names[j], lx, ly, w_pct))
+        self._vectors = vecs
+        self.update()
+
+    def set_nmds_data(
+        self,
+        nmds: NmdsResult,
+        *,
+        axis_x: int = 0,
+        axis_y: int = 1,
+        top_n_vectors: int = 8,
+        show_vectors: bool = True,
+        show_hulls: bool = True,
+        show_labels: bool = True,
+        title: str = "",
+        subtitle: str = "",
+    ) -> None:
+        self._show_vectors = show_vectors
+        self._show_hulls = show_hulls
+        self._show_labels = show_labels
+        self._title = title
+        self._subtitle = subtitle
+
+        n = len(nmds.sample_ids)
+        ax = min(max(0, axis_x), max(0, nmds.n_axes - 1))
+        ay = min(max(0, axis_y), max(0, nmds.n_axes - 1))
+
+        xs = nmds.scores[:, ax] if nmds.n_axes > ax else np.zeros(n)
+        ys = nmds.scores[:, ay] if (nmds.n_axes > ay and ay != ax) else np.zeros(n)
+        self._coords_2d = np.column_stack([xs, ys])
+        self._sample_ids = list(nmds.sample_ids)
+        self._groups = list(nmds.groups)
+
+        self._x_label = f"NMDS{ax + 1}"
+        self._y_label = f"NMDS{ay + 1}" if ay != ax else "NMDS2"
+
+        vecs: list[tuple[str, str, float, float, float]] = []
+        if nmds.wa_scores is not None and nmds.n_axes > 0:
+            for j in nmds.top_variable_indices(ax, ay, limit=top_n_vectors):
+                lx = float(nmds.wa_scores[j, ax])
+                ly = float(nmds.wa_scores[j, ay]) if (nmds.n_axes > ay and ay != ax) else 0.0
+                w_pct = float(nmds.species_weights[j] * 100.0) if nmds.species_weights is not None else 0.0
+                vecs.append((nmds.variable_codes[j], nmds.variable_names[j], lx, ly, w_pct))
+        self._vectors = vecs
+        self.update()
+
+    def set_ca_data(
+        self,
+        ca: CaResult,
+        *,
+        axis_x: int = 0,
+        axis_y: int = 1,
+        top_n_vectors: int = 8,
+        show_vectors: bool = True,
+        show_hulls: bool = True,
+        show_labels: bool = True,
+        title: str = "",
+        subtitle: str = "",
+    ) -> None:
+        self._show_vectors = show_vectors
+        self._show_hulls = show_hulls
+        self._show_labels = show_labels
+        self._title = title
+        self._subtitle = subtitle
+
+        n = len(ca.sample_ids)
+        ax = min(max(0, axis_x), max(0, ca.n_axes - 1))
+        ay = min(max(0, axis_y), max(0, ca.n_axes - 1))
+
+        xs = ca.sample_scores[:, ax] if ca.n_axes > ax else np.zeros(n)
+        ys = ca.sample_scores[:, ay] if (ca.n_axes > ay and ay != ax) else np.zeros(n)
+        self._coords_2d = np.column_stack([xs, ys])
+        self._sample_ids = list(ca.sample_ids)
+        self._groups = list(ca.groups)
+
+        vx_pct = float(ca.explained_inertia_pct[ax]) if len(ca.explained_inertia_pct) > ax else 0.0
+        vy_pct = (
+            float(ca.explained_inertia_pct[ay])
+            if (len(ca.explained_inertia_pct) > ay and ay != ax)
+            else 0.0
+        )
+        self._x_label = f"CA{ax + 1} ({vx_pct:.1f}%)"
+        self._y_label = f"CA{ay + 1} ({vy_pct:.1f}%)" if ay != ax else "CA2 (0.0%)"
+
+        vecs: list[tuple[str, str, float, float, float]] = []
+        if ca.n_axes > 0:
+            for j in ca.top_variable_indices(ax, ay, limit=top_n_vectors):
+                lx = float(ca.species_scores[j, ax])
+                ly = float(ca.species_scores[j, ay]) if (ca.n_axes > ay and ay != ax) else 0.0
+                w_pct = float(ca.species_weights[j] * 100.0) if len(ca.species_weights) > j else 0.0
+                vecs.append((ca.variable_codes[j], ca.variable_names[j], lx, ly, w_pct))
         self._vectors = vecs
         self.update()
 
@@ -989,5 +1082,645 @@ class ScreePlotWidget(_ExportablePlotWidget):
         painter.setBrush(QtGui.QBrush(line_col))
         for pt in cum_pts:
             painter.drawEllipse(pt, 3.2, 3.2)
+
+
+def _stress_quality_badge(stress: float) -> tuple[str, str]:
+    """Return `(tr_key, hex_color)` following Clarke (1993) NMDS Stress-1 thresholds."""
+    if stress < 0.05:
+        return "mv.stress_excellent", "#10B981"
+    if stress < 0.10:
+        return "mv.stress_good", "#38BDF8"
+    if stress < 0.20:
+        return "mv.stress_fair", "#F59E0B"
+    return "mv.stress_poor", "#EF4444"
+
+
+class ShepardPlotWidget(_ExportablePlotWidget):
+    """Shepard diagnostic diagram (Observed Dissimilarity vs. NMDS Ordination Distance + isotonic step fit)."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(260, 260)
+        self._nmds: NmdsResult | None = None
+        self._empty_msg: str = ""
+
+    def clear_plot(self, empty_message: str = "") -> None:
+        self._nmds = None
+        self._empty_msg = empty_message
+        self.update()
+
+    def set_nmds_data(self, nmds: NmdsResult) -> None:
+        self._nmds = nmds
+        self._empty_msg = ""
+        self.update()
+
+    def render_scene(
+        self,
+        painter: QtGui.QPainter,
+        width: int,
+        height: int,
+        *,
+        dark_mode: bool,
+    ) -> None:
+        bg_col = QtGui.QColor("#0F172A" if dark_mode else "#FFFFFF")
+        panel_col = QtGui.QColor("#141E30" if dark_mode else "#F8FAFC")
+        text_col = QtGui.QColor("#E2E8F0" if dark_mode else "#0F172A")
+        muted_col = QtGui.QColor("#94A3B8" if dark_mode else "#475569")
+        grid_col = QtGui.QColor(148, 163, 184, 38 if dark_mode else 65)
+        dot_col = QtGui.QColor(56, 189, 248, 165 if dark_mode else 190)
+        fit_col = QtGui.QColor("#FB7185" if dark_mode else "#E11D48")
+
+        painter.fillRect(0, 0, width, height, bg_col)
+        if self._nmds is None or len(self._nmds.shepard_observed) == 0:
+            if self._empty_msg:
+                painter.setPen(QtGui.QPen(muted_col, 1.0))
+                painter.setFont(QtGui.QFont("Sans Serif", 9))
+                painter.drawText(
+                    QtCore.QRect(16, 16, max(40, width - 32), max(40, height - 32)),
+                    qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter")
+                    | qenum(QtCore.Qt, "TextFlag", "TextWordWrap"),
+                    self._empty_msg,
+                )
+            return
+
+        nmds = self._nmds
+        ml, mr, mt, mb = 52, 18, 66, 46
+        pw = max(60, width - ml - mr)
+        ph = max(60, height - mt - mb)
+        painter.fillRect(ml, mt, pw, ph, panel_col)
+
+        # Title
+        f_title = QtGui.QFont("Sans Serif", 9)
+        f_title.setBold(True)
+        painter.setFont(f_title)
+        painter.setPen(QtGui.QPen(text_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(ml, 6, max(40, width - ml - 10), 18),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft") | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+            tr("mv.shepard_title"),
+        )
+
+        # Stress-1 badge + R^2 stats
+        q_key, q_hex = _stress_quality_badge(nmds.stress)
+        badge_col = QtGui.QColor(q_hex)
+        f_sub = QtGui.QFont("Sans Serif", 8)
+        f_sub.setBold(True)
+        painter.setFont(f_sub)
+        painter.setPen(QtGui.QPen(badge_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(ml, 24, max(40, width - ml - 10), 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft") | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+            f"Stress-1 = {nmds.stress:.4f} ({tr(q_key)}) · k={nmds.n_components}",
+        )
+        f_r2 = QtGui.QFont("Sans Serif", 8)
+        painter.setFont(f_r2)
+        painter.setPen(QtGui.QPen(muted_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(ml, 42, max(40, width - ml - 10), 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft") | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+            f"R² non-metric = {nmds.nonmetric_r2:.3f}  |  R² linear = {nmds.linear_r2:.3f}",
+        )
+
+        obs = nmds.shepard_observed
+        ord_d = nmds.shepard_ordination
+        fit_d = nmds.shepard_fitted
+
+        x_min = 0.0
+        x_max = max(float(np.max(obs)) * 1.06, 1e-3)
+        y_min = 0.0
+        y_max = max(float(np.max(ord_d)) * 1.08, float(np.max(fit_d)) * 1.08, 1e-3)
+
+        def _tx(v: float) -> float:
+            return ml + ((v - x_min) / (x_max - x_min)) * pw
+
+        def _ty(v: float) -> float:
+            return mt + ph - ((v - y_min) / (y_max - y_min)) * ph
+
+        # Grid & ticks
+        f_tick = QtGui.QFont("Sans Serif", 7)
+        painter.setFont(f_tick)
+        for tv in _nice_ticks(x_min, x_max, 4):
+            px = _tx(tv)
+            if ml - 1 <= px <= ml + pw + 1:
+                painter.setPen(QtGui.QPen(grid_col, 1.0))
+                painter.drawLine(int(px), mt, int(px), mt + ph)
+                painter.setPen(QtGui.QPen(muted_col, 1.0))
+                painter.drawText(
+                    QtCore.QRectF(px - 22, mt + ph + 3, 44, 14),
+                    qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+                    f"{tv:.2f}",
+                )
+        for tv in _nice_ticks(y_min, y_max, 4):
+            py = _ty(tv)
+            if mt - 1 <= py <= mt + ph + 1:
+                painter.setPen(QtGui.QPen(grid_col, 1.0))
+                painter.drawLine(ml, int(py), ml + pw, int(py))
+                painter.setPen(QtGui.QPen(muted_col, 1.0))
+                painter.drawText(
+                    QtCore.QRectF(2, py - 7, ml - 6, 14),
+                    qenum(QtCore.Qt, "AlignmentFlag", "AlignRight")
+                    | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+                    f"{tv:.2f}",
+                )
+
+        # Panel border
+        painter.setPen(QtGui.QPen(muted_col, 1.0))
+        painter.setBrush(qenum(QtCore.Qt, "BrushStyle", "NoBrush"))
+        painter.drawRect(ml, mt, pw, ph)
+
+        # Scatter points (downsample slightly only if thousands of pairs to keep UI silky)
+        step = max(1, len(obs) // 1800)
+        painter.setPen(qenum(QtCore.Qt, "PenStyle", "NoPen"))
+        painter.setBrush(QtGui.QBrush(dot_col))
+        for idx in range(0, len(obs), step):
+            painter.drawEllipse(QtCore.QPointF(_tx(float(obs[idx])), _ty(float(ord_d[idx]))), 2.4, 2.4)
+
+        # Monotonic isotonic step curve
+        if len(obs) >= 2:
+            path = QtGui.QPainterPath()
+            path.moveTo(_tx(float(obs[0])), _ty(float(fit_d[0])))
+            for idx in range(1, len(obs), step):
+                px = _tx(float(obs[idx]))
+                py_prev = _ty(float(fit_d[idx - step if idx >= step else 0]))
+                py = _ty(float(fit_d[idx]))
+                path.lineTo(px, py_prev)
+                path.lineTo(px, py)
+            path.lineTo(_tx(float(obs[-1])), _ty(float(fit_d[-1])))
+            painter.setPen(QtGui.QPen(fit_col, 2.0))
+            painter.setBrush(qenum(QtCore.Qt, "BrushStyle", "NoBrush"))
+            painter.drawPath(path)
+
+        # Axis titles
+        f_ax = QtGui.QFont("Sans Serif", 8)
+        painter.setFont(f_ax)
+        painter.setPen(QtGui.QPen(text_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(ml, mt + ph + 20, pw, 18),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.shepard_xlabel"),
+        )
+        painter.save()
+        painter.translate(14, mt + ph / 2.0)
+        painter.rotate(-90.0)
+        painter.drawText(
+            QtCore.QRectF(-ph / 2.0, -8, ph, 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.shepard_ylabel"),
+        )
+        painter.restore()
+
+
+class NmdsCompositeWidget(_ExportablePlotWidget):
+    """Unified 2-panel NMDS Ordination Biplot (left) + Shepard Diagnostic Diagram (right) with single-click 300 DPI export."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(640, 390)
+        self._biplot = OrdinationBiplotWidget()
+        self._shepard = ShepardPlotWidget()
+        self._left_w: int = 420
+
+    def set_dark_mode(self, dark: bool) -> None:
+        self._dark_mode = bool(dark)
+        self._biplot.set_dark_mode(dark)
+        self._shepard.set_dark_mode(dark)
+        self.update()
+
+    def clear_plot(self, empty_message: str) -> None:
+        self._biplot.clear_plot(empty_message)
+        self._shepard.clear_plot("")
+        self.update()
+
+    def set_nmds_data(
+        self,
+        nmds: NmdsResult,
+        *,
+        axis_x: int = 0,
+        axis_y: int = 1,
+        top_n_vectors: int = 8,
+        show_vectors: bool = True,
+        show_hulls: bool = True,
+        show_labels: bool = True,
+        title: str = "",
+        subtitle: str = "",
+    ) -> None:
+        self._biplot.set_nmds_data(
+            nmds,
+            axis_x=axis_x,
+            axis_y=axis_y,
+            top_n_vectors=top_n_vectors,
+            show_vectors=show_vectors,
+            show_hulls=show_hulls,
+            show_labels=show_labels,
+            title=title,
+            subtitle=subtitle,
+        )
+        self._shepard.set_nmds_data(nmds)
+        self.update()
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+        mx, my = float(pos.x()), float(pos.y())
+        if mx <= self._left_w:
+            best_tip = ""
+            best_d2 = math.inf
+            for tgt in self._biplot._hover_targets:
+                d2 = (mx - tgt.x_px) ** 2 + (my - tgt.y_px) ** 2
+                if d2 <= tgt.radius_px**2 and d2 < best_d2:
+                    best_d2 = d2
+                    best_tip = tgt.tooltip
+            if best_tip:
+                gpos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+                QtWidgets.QToolTip.showText(gpos, best_tip, self)
+            else:
+                QtWidgets.QToolTip.hideText()
+        else:
+            QtWidgets.QToolTip.hideText()
+        super().mouseMoveEvent(event)
+
+    def render_scene(
+        self,
+        painter: QtGui.QPainter,
+        width: int,
+        height: int,
+        *,
+        dark_mode: bool,
+    ) -> None:
+        bg_col = QtGui.QColor("#0F172A" if dark_mode else "#FFFFFF")
+        div_col = QtGui.QColor("#334155" if dark_mode else "#CBD5E1")
+        painter.fillRect(0, 0, width, height, bg_col)
+
+        left_w = max(240, int(round(width * 0.64)))
+        right_w = max(160, width - left_w)
+        self._left_w = left_w
+
+        painter.save()
+        painter.setClipRect(0, 0, left_w, height)
+        self._biplot.render_scene(painter, left_w, height, dark_mode=dark_mode)
+        painter.restore()
+
+        painter.save()
+        painter.translate(left_w, 0)
+        painter.setClipRect(0, 0, right_w, height)
+        self._shepard.render_scene(painter, right_w, height, dark_mode=dark_mode)
+        painter.restore()
+
+        painter.setPen(QtGui.QPen(div_col, 1.0))
+        painter.drawLine(left_w, 10, left_w, max(10, height - 10))
+
+
+class RankAbundanceKDomWidget(_ExportablePlotWidget):
+    """Side-by-side Rank-Abundance (Whittaker) and k-Dominance cumulative curves per group."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(620, 380)
+        self._result: RankAbundanceResult | None = None
+        self._log_scale: bool = True
+        self._show_labels: bool = True
+        self._show_global: bool = False
+        self._top_n_labels: int = 5
+        self._title: str = ""
+        self._subtitle: str = ""
+        self._empty_msg: str = ""
+        self._hover_targets: list[_HoverTarget] = []
+
+    def clear_plot(self, empty_message: str) -> None:
+        self._result = None
+        self._hover_targets = []
+        self._empty_msg = empty_message
+        self.update()
+
+    def set_rank_data(
+        self,
+        result: RankAbundanceResult,
+        *,
+        log_scale: bool = True,
+        show_labels: bool = True,
+        show_global: bool = False,
+        top_n_labels: int = 5,
+        title: str = "",
+        subtitle: str = "",
+    ) -> None:
+        self._result = result
+        self._log_scale = bool(log_scale)
+        self._show_labels = bool(show_labels)
+        self._show_global = bool(show_global)
+        self._top_n_labels = max(1, int(top_n_labels))
+        self._title = title
+        self._subtitle = subtitle
+        self._empty_msg = ""
+        self.update()
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+        mx, my = float(pos.x()), float(pos.y())
+        best_tip = ""
+        best_d2 = math.inf
+        for tgt in self._hover_targets:
+            d2 = (mx - tgt.x_px) ** 2 + (my - tgt.y_px) ** 2
+            if d2 <= tgt.radius_px**2 and d2 < best_d2:
+                best_d2 = d2
+                best_tip = tgt.tooltip
+        if best_tip:
+            gpos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+            QtWidgets.QToolTip.showText(gpos, best_tip, self)
+        else:
+            QtWidgets.QToolTip.hideText()
+        super().mouseMoveEvent(event)
+
+    def render_scene(
+        self,
+        painter: QtGui.QPainter,
+        width: int,
+        height: int,
+        *,
+        dark_mode: bool,
+    ) -> None:
+        bg_col = QtGui.QColor("#0F172A" if dark_mode else "#FFFFFF")
+        panel_col = QtGui.QColor("#141E30" if dark_mode else "#F8FAFC")
+        text_col = QtGui.QColor("#E2E8F0" if dark_mode else "#0F172A")
+        muted_col = QtGui.QColor("#94A3B8" if dark_mode else "#475569")
+        grid_col = QtGui.QColor(148, 163, 184, 38 if dark_mode else 65)
+
+        painter.fillRect(0, 0, width, height, bg_col)
+        self._hover_targets = []
+
+        if self._result is None or not self._result.group_curves:
+            painter.setPen(QtGui.QPen(muted_col, 1.0))
+            painter.setFont(QtGui.QFont("Sans Serif", 10))
+            painter.drawText(
+                QtCore.QRect(24, 24, max(40, width - 48), max(40, height - 48)),
+                qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter")
+                | qenum(QtCore.Qt, "TextFlag", "TextWordWrap"),
+                self._empty_msg or tr("mv.empty_hint"),
+            )
+            return
+
+        curves = list(self._result.group_curves)
+        if self._show_global and self._result.global_curve is not None and len(curves) > 1:
+            curves.append(self._result.global_curve)
+
+        # Header
+        f_title = QtGui.QFont("Sans Serif", 10)
+        f_title.setBold(True)
+        painter.setFont(f_title)
+        painter.setPen(QtGui.QPen(text_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(18, 6, width - 36, 20),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft") | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+            self._title or tr("mv.rank_title"),
+        )
+        if self._subtitle:
+            painter.setFont(QtGui.QFont("Sans Serif", 8))
+            painter.setPen(QtGui.QPen(muted_col, 1.0))
+            painter.drawText(
+                QtCore.QRect(18, 26, width - 36, 16),
+                qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft") | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+                self._subtitle,
+            )
+
+        legend_w = 148 if len(curves) > 1 else 16
+        top_y = 54
+        bot_m = 46
+        gap = 56
+        avail_w = max(240, width - 18 - legend_w - 56 - gap)
+        p1_x = 56
+        p1_w = avail_w // 2
+        p2_x = p1_x + p1_w + gap
+        p2_w = avail_w - p1_w
+        ph = max(90, height - top_y - bot_m)
+
+        max_rank = max(max(c.ranks) for c in curves)
+        max_rel = max(float(np.max(c.relative_abundance_pct)) for c in curves)
+        min_rel = min(float(np.min(c.relative_abundance_pct)) for c in curves)
+
+        # ================= LEFT PANEL: Rank-Abundance (Whittaker) =================
+        painter.fillRect(p1_x, top_y, p1_w, ph, panel_col)
+        f_sub = QtGui.QFont("Sans Serif", 9)
+        f_sub.setBold(True)
+        painter.setFont(f_sub)
+        painter.setPen(QtGui.QPen(text_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(p1_x, top_y - 18, p1_w, 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.rank_panel_whittaker"),
+        )
+
+        if self._log_scale:
+            y_lo_log = math.floor(math.log10(max(0.05, min_rel * 0.8)))
+            y_hi_log = max(y_lo_log + 1.0, math.ceil(math.log10(max(1.0, max_rel * 1.15))))
+            y_hi_log = min(2.05, max(y_hi_log, 2.0))
+
+            def _ty_left(pct: float) -> float:
+                lv = math.log10(max(10.0**y_lo_log, pct))
+                return top_y + ph - ((lv - y_lo_log) / (y_hi_log - y_lo_log)) * ph
+
+            y_ticks_left = [10.0**e for e in range(int(y_lo_log), int(math.ceil(y_hi_log)) + 1) if 10.0**e <= 105.0]
+        else:
+            y_max_lin = min(100.0, max(10.0, max_rel * 1.12))
+
+            def _ty_left(pct: float) -> float:
+                return top_y + ph - (pct / y_max_lin) * ph
+
+            y_ticks_left = _nice_ticks(0.0, y_max_lin, 5)
+
+        def _tx_left(rank: int) -> float:
+            if max_rank <= 1:
+                return p1_x + p1_w * 0.5
+            return p1_x + ((rank - 1) / float(max_rank - 1)) * (p1_w - 16) + 8
+
+        f_tick = QtGui.QFont("Sans Serif", 7)
+        painter.setFont(f_tick)
+        for tv in y_ticks_left:
+            py = _ty_left(tv)
+            if top_y - 2 <= py <= top_y + ph + 2:
+                painter.setPen(QtGui.QPen(grid_col, 1.0))
+                painter.drawLine(p1_x, int(py), p1_x + p1_w, int(py))
+                painter.setPen(QtGui.QPen(muted_col, 1.0))
+                lbl_t = f"{tv:.0f}%" if tv >= 1.0 else f"{tv:.1f}%"
+                painter.drawText(
+                    QtCore.QRectF(4, py - 7, p1_x - 8, 14),
+                    qenum(QtCore.Qt, "AlignmentFlag", "AlignRight")
+                    | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+                    lbl_t,
+                )
+
+        rank_ticks = sorted({1, max_rank, *[int(round(t)) for t in _nice_ticks(1.0, float(max(2, max_rank)), 5) if 1 <= t <= max_rank]})
+        for rk in rank_ticks:
+            px = _tx_left(rk)
+            painter.setPen(QtGui.QPen(grid_col, 1.0))
+            painter.drawLine(int(px), top_y, int(px), top_y + ph)
+            painter.setPen(QtGui.QPen(muted_col, 1.0))
+            painter.drawText(
+                QtCore.QRectF(px - 16, top_y + ph + 4, 32, 14),
+                qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+                str(rk),
+            )
+
+        painter.setPen(QtGui.QPen(muted_col, 1.0))
+        painter.setBrush(qenum(QtCore.Qt, "BrushStyle", "NoBrush"))
+        painter.drawRect(p1_x, top_y, p1_w, ph)
+
+        # ================= RIGHT PANEL: k-Dominance Cumulative =================
+        painter.fillRect(p2_x, top_y, p2_w, ph, panel_col)
+        painter.setFont(f_sub)
+        painter.setPen(QtGui.QPen(text_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(p2_x, top_y - 18, p2_w, 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.rank_panel_kdom"),
+        )
+
+        max_log_r = math.log10(float(max(2, max_rank)))
+
+        def _tx_right(rank: int) -> float:
+            if max_rank <= 1:
+                return p2_x + p2_w * 0.5
+            if self._log_scale:
+                frac = math.log10(float(max(1, rank))) / max_log_r
+            else:
+                frac = (rank - 1) / float(max_rank - 1)
+            return p2_x + frac * (p2_w - 16) + 8
+
+        def _ty_right(cum_pct: float) -> float:
+            return top_y + ph - (min(100.0, max(0.0, cum_pct)) / 100.0) * ph
+
+        painter.setFont(f_tick)
+        for pct in (0.0, 25.0, 50.0, 75.0, 100.0):
+            py = _ty_right(pct)
+            painter.setPen(QtGui.QPen(grid_col, 1.0))
+            painter.drawLine(p2_x, int(py), p2_x + p2_w, int(py))
+            painter.setPen(QtGui.QPen(muted_col, 1.0))
+            painter.drawText(
+                QtCore.QRectF(p2_x - 36, py - 7, 32, 14),
+                qenum(QtCore.Qt, "AlignmentFlag", "AlignRight")
+                | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+                f"{int(pct)}%",
+            )
+
+        for rk in rank_ticks:
+            px = _tx_right(rk)
+            painter.setPen(QtGui.QPen(grid_col, 1.0))
+            painter.drawLine(int(px), top_y, int(px), top_y + ph)
+            painter.setPen(QtGui.QPen(muted_col, 1.0))
+            painter.drawText(
+                QtCore.QRectF(px - 16, top_y + ph + 4, 32, 14),
+                qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+                str(rk),
+            )
+
+        painter.setPen(QtGui.QPen(muted_col, 1.0))
+        painter.setBrush(qenum(QtCore.Qt, "BrushStyle", "NoBrush"))
+        painter.drawRect(p2_x, top_y, p2_w, ph)
+
+        # Draw curves on both panels
+        f_lbl = QtGui.QFont("Sans Serif", 7)
+        for c_idx, curve in enumerate(curves):
+            is_glob = self._show_global and curve is self._result.global_curve and len(curves) > 1
+            col = QtGui.QColor("#E2E8F0" if dark_mode else "#334155") if is_glob else QtGui.QColor(
+                _GROUP_PALETTE[c_idx % len(_GROUP_PALETTE)]
+            )
+            pen = QtGui.QPen(col, 2.0)
+            if is_glob:
+                pen.setStyle(qenum(QtCore.Qt, "PenStyle", "DashLine"))
+
+            pts_l = [
+                QtCore.QPointF(_tx_left(rk), _ty_left(float(val)))
+                for rk, val in zip(curve.ranks, curve.relative_abundance_pct, strict=False)
+            ]
+            pts_r = [
+                QtCore.QPointF(_tx_right(rk), _ty_right(float(cum)))
+                for rk, cum in zip(curve.ranks, curve.cumulative_pct, strict=False)
+            ]
+
+            painter.setPen(pen)
+            for i in range(len(pts_l) - 1):
+                painter.drawLine(pts_l[i], pts_l[i + 1])
+                painter.drawLine(pts_r[i], pts_r[i + 1])
+
+            painter.setPen(QtGui.QPen(bg_col, 1.0))
+            painter.setBrush(QtGui.QBrush(col))
+            for i, (pl, pr) in enumerate(zip(pts_l, pts_r, strict=False)):
+                _draw_group_marker(painter, pl, 4.0, c_idx)
+                _draw_group_marker(painter, pr, 4.0, c_idx)
+                tip = (
+                    f"{curve.group_name} (n={curve.sample_count})\n"
+                    f"#{curve.ranks[i]} {curve.variable_codes[i]} — {curve.variable_names[i]}\n"
+                    f"Rel: {curve.relative_abundance_pct[i]:.2f}%  |  Cum: {curve.cumulative_pct[i]:.2f}%"
+                )
+                self._hover_targets.append(_HoverTarget(pl.x(), pl.y(), 8.0, tip))
+                self._hover_targets.append(_HoverTarget(pr.x(), pr.y(), 8.0, tip))
+
+                if self._show_labels and i < self._top_n_labels and not is_glob:
+                    painter.setFont(f_lbl)
+                    painter.setPen(QtGui.QPen(text_col, 1.0))
+                    painter.drawText(
+                        QtCore.QRectF(pl.x() + 5, pl.y() - 12, 64, 14),
+                        qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft")
+                        | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+                        curve.variable_codes[i],
+                    )
+                    painter.setPen(QtGui.QPen(bg_col, 1.0))
+                    painter.setBrush(QtGui.QBrush(col))
+
+        # Axis titles
+        f_ax = QtGui.QFont("Sans Serif", 8)
+        painter.setFont(f_ax)
+        painter.setPen(QtGui.QPen(text_col, 1.0))
+        painter.drawText(
+            QtCore.QRect(p1_x, top_y + ph + 20, p1_w, 18),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.rank_xlabel"),
+        )
+        painter.drawText(
+            QtCore.QRect(p2_x, top_y + ph + 20, p2_w, 18),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.rank_xlabel_kdom_log") if self._log_scale else tr("mv.rank_xlabel"),
+        )
+        painter.save()
+        painter.translate(14, top_y + ph / 2.0)
+        painter.rotate(-90.0)
+        painter.drawText(
+            QtCore.QRectF(-ph / 2.0, -8, ph, 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.rank_ylabel_log") if self._log_scale else tr("mv.rank_ylabel_lin"),
+        )
+        painter.restore()
+
+        painter.save()
+        painter.translate(p2_x - 42, top_y + ph / 2.0)
+        painter.rotate(-90.0)
+        painter.drawText(
+            QtCore.QRectF(-ph / 2.0, -8, ph, 16),
+            qenum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
+            tr("mv.rank_ylabel_kdom"),
+        )
+        painter.restore()
+
+        # Right legend when multiple curves exist
+        if len(curves) > 1:
+            lx = p2_x + p2_w + 14
+            ly = top_y + 6
+            painter.setFont(f_ax)
+            painter.setPen(QtGui.QPen(muted_col, 1.0))
+            painter.drawText(lx, ly + 10, tr("mv.col_group"))
+            ly += 20
+            for c_idx, curve in enumerate(curves):
+                is_glob = self._show_global and curve is self._result.global_curve
+                col = QtGui.QColor("#E2E8F0" if dark_mode else "#334155") if is_glob else QtGui.QColor(
+                    _GROUP_PALETTE[c_idx % len(_GROUP_PALETTE)]
+                )
+                painter.setPen(QtGui.QPen(bg_col, 1.0))
+                painter.setBrush(QtGui.QBrush(col))
+                _draw_group_marker(painter, QtCore.QPointF(lx + 6, ly + 6), 4.2, c_idx)
+                painter.setPen(QtGui.QPen(text_col, 1.0))
+                painter.drawText(
+                    QtCore.QRect(lx + 16, ly - 2, legend_w - 22, 16),
+                    qenum(QtCore.Qt, "AlignmentFlag", "AlignLeft") | qenum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"),
+                    f"{curve.group_name} ({curve.sample_count})",
+                )
+                ly += 20
+
 
 
