@@ -297,7 +297,7 @@ def build_stylesheet(p: ThemePalette) -> str:
         border-bottom: none;
         border-top-left-radius: 6px;
         border-top-right-radius: 6px;
-        padding: 5px 9px;
+        padding: 5px 14px;
         margin-right: 2px;
         font-weight: 600;
     }}

@@ -8,11 +8,12 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
-from librequad.core.models import EcologicalDomain
+from librequad.core.models import EcologicalDomain, QuadratAnnotation, TaxonomyCatalog
 from librequad.core.sampling import make_point_label
 from librequad.core.stats import BatchStats
 
@@ -46,9 +47,13 @@ def num_cell(val: float | None, style: str = "ce-num", formula: str | None = Non
     return OdsCell(value=float(val), style=style, formula=formula, decimals=decimals)
 
 
+def _xml_attr(val: str) -> str:
+    return xml_escape(val, {'"': "&quot;"})
+
+
 def _render_cell_xml(cell: OdsCell) -> str:
-    style_attr = f' table:style-name="{xml_escape(cell.style)}"' if cell.style else ""
-    formula_attr = f' table:formula="{xml_escape(cell.formula)}"' if cell.formula else ""
+    style_attr = f' table:style-name="{_xml_attr(cell.style)}"' if cell.style else ""
+    formula_attr = f' table:formula="{_xml_attr(cell.formula)}"' if cell.formula else ""
 
     if isinstance(cell.value, bool) or cell.value is None:
         return f"<table:table-cell{style_attr}/>"
@@ -68,17 +73,46 @@ def _render_cell_xml(cell: OdsCell) -> str:
     )
 
 
+def _pick_ods_col_style(max_chars: int) -> str:
+    if max_chars <= 10:
+        return "co-narrow"
+    if max_chars <= 18:
+        return "co-std"
+    if max_chars <= 28:
+        return "co-med"
+    return "co-wide"
+
+
 def _render_sheet_xml(sheet_name: str, rows: list[list[OdsCell]]) -> str:
     max_cols = max((len(r) for r in rows), default=1)
-    parts: list[str] = [f'<table:table table:name="{xml_escape(sheet_name)}">']
-    # Make first two columns wider for codes & species/category names
-    parts.append('<table:table-column table:style-name="co-narrow"/>')
-    if max_cols >= 2:
-        parts.append('<table:table-column table:style-name="co-wide"/>')
-    if max_cols >= 3:
-        parts.append(
-            f'<table:table-column table:style-name="co-std" table:number-columns-repeated="{max_cols - 2}"/>'
-        )
+    parts: list[str] = [f'<table:table table:name="{_xml_attr(sheet_name)}">']
+
+    # Compute content-aware column widths (sample up to first 200 rows for speed)
+    col_max_len = [0] * max_cols
+    for row in rows[:200]:
+        for c_idx, cell in enumerate(row):
+            if cell.value is None or isinstance(cell.value, bool):
+                continue
+            if isinstance(cell.value, (int, float)):
+                s_len = len(f"{int(round(float(cell.value)))}" if cell.decimals == 0 else f"{float(cell.value):.{cell.decimals}f}")
+            else:
+                s_len = len(str(cell.value))
+            if s_len > col_max_len[c_idx]:
+                col_max_len[c_idx] = s_len
+
+    # Run-length encode consecutive identical column styles
+    col_styles = [_pick_ods_col_style(n) for n in col_max_len]
+    idx = 0
+    while idx < len(col_styles):
+        st = col_styles[idx]
+        run = 1
+        while idx + run < len(col_styles) and col_styles[idx + run] == st:
+            run += 1
+        if run == 1:
+            parts.append(f'<table:table-column table:style-name="{st}"/>')
+        else:
+            parts.append(f'<table:table-column table:style-name="{st}" table:number-columns-repeated="{run}"/>')
+        idx += run
 
     for row in rows:
         parts.append("<table:table-row>")
@@ -102,12 +136,25 @@ def _build_styles_xml() -> str:
         '<style:default-style style:family="table-cell">'
         '<style:text-properties style:font-name="Liberation Sans" fo:font-size="10pt"/>'
         "</style:default-style>"
+        '<style:style style:name="QAQC-Warn" style:family="table-cell">'
+        '<style:table-cell-properties fo:background-color="#FFF3CD"/>'
+        '<style:text-properties fo:color="#856404" fo:font-weight="bold"/>'
+        "</style:style>"
+        '<style:style style:name="QAQC-Crit" style:family="table-cell">'
+        '<style:table-cell-properties fo:background-color="#F8D7DA"/>'
+        '<style:text-properties fo:color="#721C24" fo:font-weight="bold"/>'
+        "</style:style>"
         "</office:styles>"
         "</office:document-styles>"
     )
 
 
-def _build_manifest_xml() -> str:
+def _build_manifest_xml(*, include_settings: bool = False) -> str:
+    settings_entry = (
+        '<manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>'
+        if include_settings
+        else ""
+    )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
@@ -115,13 +162,82 @@ def _build_manifest_xml() -> str:
         '<manifest:file-entry manifest:full-path="/" '
         'manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>'
         '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+        f"{settings_entry}"
         '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
         "</manifest:manifest>"
     )
 
 
-def _build_content_xml(sheets: list[tuple[str, list[list[OdsCell]]]]) -> str:
+def _build_settings_xml(
+    freeze_map: dict[str, tuple[int, int]],
+    *,
+    active_sheet: str = "Data Summary",
+) -> str:
+    """Build ODF 1.2 `settings.xml` with LibreOffice Calc Freeze Panes per sheet."""
+    table_entries: list[str] = []
+    for s_name, (fx, fy) in freeze_map.items():
+        h_mode = 2 if fx > 0 else 0
+        v_mode = 2 if fy > 0 else 0
+        active_range = 3 if (fx > 0 and fy > 0) else (2 if fy > 0 else 1)
+        table_entries.append(
+            f'<config:config-item-map-entry config:name="{_xml_attr(s_name)}">'
+            f'<config:config-item config:name="HorizontalSplitMode" config:type="short">{h_mode}</config:config-item>'
+            f'<config:config-item config:name="VerticalSplitMode" config:type="short">{v_mode}</config:config-item>'
+            f'<config:config-item config:name="HorizontalSplitPosition" config:type="int">{fx}</config:config-item>'
+            f'<config:config-item config:name="VerticalSplitPosition" config:type="int">{fy}</config:config-item>'
+            f'<config:config-item config:name="ActiveSplitRange" config:type="short">{active_range}</config:config-item>'
+            "</config:config-item-map-entry>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-settings '
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" '
+        'xmlns:ooo="http://openoffice.org/2004/office" '
+        'office:version="1.2">'
+        "<office:settings>"
+        '<config:config-item-set config:name="ooo:view-settings">'
+        '<config:config-item-map-indexed config:name="Views">'
+        "<config:config-item-map-entry>"
+        '<config:config-item config:name="ViewId" config:type="string">view1</config:config-item>'
+        '<config:config-item-map-named config:name="Tables">'
+        f'{"".join(table_entries)}'
+        "</config:config-item-map-named>"
+        f'<config:config-item config:name="ActiveTable" config:type="string">{_xml_attr(active_sheet)}</config:config-item>'
+        "</config:config-item-map-entry>"
+        "</config:config-item-map-indexed>"
+        "</config:config-item-set>"
+        "</office:settings>"
+        "</office:document-settings>"
+    )
+
+
+def _build_content_xml(
+    sheets: list[tuple[str, list[list[OdsCell]]]],
+    *,
+    autofilter_sheets: Sequence[str] | None = None,
+) -> str:
     sheet_blocks = "".join(_render_sheet_xml(name, rows) for name, rows in sheets)
+    db_ranges_xml = ""
+    if autofilter_sheets:
+        af_set = set(autofilter_sheets)
+        db_entries: list[str] = []
+        db_idx = 0
+        for name, rows in sheets:
+            if name not in af_set or not rows:
+                continue
+            max_cols = max((len(r) for r in rows), default=1)
+            q_name = "'" + name.replace("'", "''") + "'"
+            addr = f"{q_name}.A1:{q_name}.{col_letter(max_cols)}{len(rows)}"
+            db_entries.append(
+                f'<table:database-range table:name="__Anonymous_Sheet_DB__{db_idx}" '
+                f'table:target-range-address="{_xml_attr(addr)}" '
+                'table:display-filter-buttons="true"/>'
+            )
+            db_idx += 1
+        if db_entries:
+            db_ranges_xml = f"<table:database-ranges>{''.join(db_entries)}</table:database-ranges>"
+
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<office:document-content '
@@ -144,18 +260,27 @@ def _build_content_xml(sheets: list[tuple[str, list[list[OdsCell]]]]) -> str:
         '<number:number number:decimal-places="0" number:min-integer-digits="1"/>'
         "</number:number-style>"
         '<style:style style:name="co-narrow" style:family="table-column">'
-        '<style:table-column-properties style:column-width="2.2cm"/>'
-        "</style:style>"
-        '<style:style style:name="co-wide" style:family="table-column">'
-        '<style:table-column-properties style:column-width="5.6cm"/>'
+        '<style:table-column-properties style:column-width="2.4cm"/>'
         "</style:style>"
         '<style:style style:name="co-std" style:family="table-column">'
-        '<style:table-column-properties style:column-width="3.0cm"/>'
+        '<style:table-column-properties style:column-width="3.4cm"/>'
+        "</style:style>"
+        '<style:style style:name="co-med" style:family="table-column">'
+        '<style:table-column-properties style:column-width="5.2cm"/>'
+        "</style:style>"
+        '<style:style style:name="co-wide" style:family="table-column">'
+        '<style:table-column-properties style:column-width="8.2cm"/>'
         "</style:style>"
         '<style:style style:name="ce-default" style:family="table-cell"/>'
-        '<style:style style:name="ce-num" style:family="table-cell" style:data-style-name="N-dec2"/>'
-        '<style:style style:name="ce-idx" style:family="table-cell" style:data-style-name="N-dec4"/>'
-        '<style:style style:name="ce-int" style:family="table-cell" style:data-style-name="N-int"/>'
+        '<style:style style:name="ce-num" style:family="table-cell" style:data-style-name="N-dec2">'
+        '<style:paragraph-properties fo:text-align="end"/>'
+        "</style:style>"
+        '<style:style style:name="ce-idx" style:family="table-cell" style:data-style-name="N-dec4">'
+        '<style:paragraph-properties fo:text-align="end"/>'
+        "</style:style>"
+        '<style:style style:name="ce-int" style:family="table-cell" style:data-style-name="N-int">'
+        '<style:paragraph-properties fo:text-align="end"/>'
+        "</style:style>"
         '<style:style style:name="ce-hdr-main" style:family="table-cell">'
         '<style:table-cell-properties fo:background-color="#1D3557" fo:padding="0.12cm"/>'
         '<style:text-properties fo:color="#FFFFFF" fo:font-weight="bold"/>'
@@ -178,15 +303,23 @@ def _build_content_xml(sheets: list[tuple[str, list[list[OdsCell]]]]) -> str:
         "</style:style>"
         '<style:style style:name="ce-total-num" style:family="table-cell" style:data-style-name="N-dec2">'
         '<style:table-cell-properties fo:background-color="#E9ECEF"/>'
+        '<style:paragraph-properties fo:text-align="end"/>'
         '<style:text-properties fo:font-weight="bold"/>'
         "</style:style>"
         '<style:style style:name="ce-total-int" style:family="table-cell" style:data-style-name="N-int">'
         '<style:table-cell-properties fo:background-color="#E9ECEF"/>'
+        '<style:paragraph-properties fo:text-align="end"/>'
         '<style:text-properties fo:font-weight="bold"/>'
+        "</style:style>"
+        '<style:style style:name="ce-qaqc-tws" style:family="table-cell" style:data-style-name="N-dec2">'
+        '<style:paragraph-properties fo:text-align="end"/>'
+        '<style:map style:condition="cell-content()&gt;20" style:apply-style-name="QAQC-Crit"/>'
+        '<style:map style:condition="cell-content()&gt;10" style:apply-style-name="QAQC-Warn"/>'
         "</style:style>"
         "</office:automatic-styles>"
         "<office:body><office:spreadsheet>"
         f"{sheet_blocks}"
+        f"{db_ranges_xml}"
         "</office:spreadsheet></office:body>"
         "</office:document-content>"
     )
@@ -214,8 +347,27 @@ def export_batch_to_ods(
     output_path: str | Path,
     *,
     lang: str = "es",
+    annotations: Sequence[QuadratAnnotation] | None = None,
+    catalog: TaxonomyCatalog | None = None,
+    dataset_name: str | None = None,
+    layout: str = "cpce",
 ) -> Path:
-    """Generate a multi-tab native LibreOffice Calc (.ods) workbook with live OpenFormula formulas."""
+    """Generate a multi-tab native LibreOffice Calc (.ods) workbook with live OpenFormula formulas.
+
+    Defaults to `layout='cpce'` (6 CPCe-compatible sheets with strictly biotic Shannon & Simpson);
+    pass `layout='3domains'` for the compact 3-domain summary tabs.
+    """
+    if layout.strip().lower() == "cpce":
+        from librequad.core.exporters.cpce_workbook import write_cpce_ods
+
+        return write_cpce_ods(
+            batch,
+            output_path,
+            annotations=annotations,
+            catalog=catalog,
+            dataset_name=dataset_name,
+        )
+
     es = lang.strip().lower() == "es"
     out = Path(output_path).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)

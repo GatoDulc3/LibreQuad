@@ -86,6 +86,10 @@ class QuadratStats:
     simpson_1_minus_d: float
     simpson_dominance_d: float
     pielou_j: float | None
+    hill_q1: float = 0.0
+    hill_q2: float = 0.0
+    berger_parker_d: float = 0.0
+    margalef_dmg: float = 0.0
 
     major_rows: list[CategoryCoverRow] = field(default_factory=list)
     subcategory_rows: list[CategoryCoverRow] = field(default_factory=list)
@@ -94,7 +98,7 @@ class QuadratStats:
 
 @dataclass(slots=True)
 class BatchCategorySummary:
-    """Across-quadrat Mean, SD, SE, and pooled counts for a category or major group."""
+    """Across-quadrat Mean, SD, SE, frequency of occurrence, and pooled counts for a category or major group."""
 
     code: str
     name: str
@@ -106,6 +110,7 @@ class BatchCategorySummary:
     se_valid_pct: float
     mean_biotic_pct: float
     pooled_valid_pct: float
+    freq_occ_pct: float = 0.0
 
 
 @dataclass
@@ -143,6 +148,20 @@ class BatchStats:
     pooled_simpson_1_minus_d: float
     pooled_pielou_j: float | None
 
+    mean_hill_q1: float = 0.0
+    sd_hill_q1: float = 0.0
+    mean_hill_q2: float = 0.0
+    sd_hill_q2: float = 0.0
+    mean_berger_parker_d: float = 0.0
+    sd_berger_parker_d: float = 0.0
+    mean_margalef_dmg: float = 0.0
+    sd_margalef_dmg: float = 0.0
+
+    pooled_hill_q1: float = 0.0
+    pooled_hill_q2: float = 0.0
+    pooled_berger_parker_d: float = 0.0
+    pooled_margalef_dmg: float = 0.0
+
     major_summaries: list[BatchCategorySummary] = field(default_factory=list)
     subcategory_summaries: list[BatchCategorySummary] = field(default_factory=list)
     shape_summaries: list[ShapeMetricSummaryRow] = field(default_factory=list)
@@ -172,6 +191,25 @@ def compute_biodiversity_indices(
     simpson_div = 1.0 - dom_d
     pielou_j: float | None = (h_ln / math.log(richness)) if richness > 1 else None
     return richness, h_ln, h_log2, h_log10, simpson_div, dom_d, pielou_j
+
+
+def compute_extended_biodiversity_indices(
+    biotic_counts: list[int],
+) -> tuple[float, float, float, float]:
+    """Compute `(hill_q1, hill_q2, berger_parker_d, margalef_dmg)` strictly on positive biotic counts."""
+    positive = [int(c) for c in biotic_counts if c > 0]
+    n_biotic = sum(positive)
+    richness = len(positive)
+    if n_biotic <= 0 or richness == 0:
+        return 0.0, 0.0, 0.0, 0.0
+    probs = [c / n_biotic for c in positive]
+    h_ln = -sum(p * math.log(p) for p in probs)
+    sum_sq = sum(p * p for p in probs)
+    hill_q1 = math.exp(h_ln)
+    hill_q2 = (1.0 / sum_sq) if sum_sq > 0 else 0.0
+    berger_parker_d = max(positive) / n_biotic
+    margalef_dmg = ((richness - 1) / math.log(n_biotic)) if (richness > 1 and n_biotic > 1) else 0.0
+    return hill_q1, hill_q2, berger_parker_d, margalef_dmg
 
 
 def _mean_sd_se(values: list[float]) -> tuple[float, float, float]:
@@ -311,6 +349,7 @@ def analyze_quadrat(
     s_rich, h_ln, h_log2, h_log10, simp_div, simp_dom, pielou = compute_biodiversity_indices(
         biotic_species_counts
     )
+    hill_q1, hill_q2, bp_d, margalef = compute_extended_biodiversity_indices(biotic_species_counts)
 
     # Planar area & linear length summaries
     shape_acc: dict[str, ShapeMetricSummaryRow] = {}
@@ -340,7 +379,8 @@ def analyze_quadrat(
         if sr.line_shape_count > 0:
             sr.mean_length_cm = sr.total_length_cm / sr.line_shape_count
 
-    qid = Path(annotation.image_path).stem or "quadrat"
+    norm_img_name = annotation.image_path.replace("\\", "/").rstrip("/").split("/")[-1]
+    qid = Path(norm_img_name).stem or "quadrat"
     trk = annotation.tracking
     ex = annotation.exif
 
@@ -377,6 +417,10 @@ def analyze_quadrat(
         simpson_1_minus_d=simp_div,
         simpson_dominance_d=simp_dom,
         pielou_j=pielou,
+        hill_q1=hill_q1,
+        hill_q2=hill_q2,
+        berger_parker_d=bp_d,
+        margalef_dmg=margalef,
         major_rows=major_rows,
         subcategory_rows=sub_rows,
         shape_rows=shape_rows,
@@ -414,6 +458,10 @@ def analyze_batch(
     m_s, sd_s, _ = _mean_sd_se([float(q.richness_s) for q in q_stats])
     m_h, sd_h, _ = _mean_sd_se([q.shannon_ln for q in q_stats])
     m_simp, sd_simp, _ = _mean_sd_se([q.simpson_1_minus_d for q in q_stats])
+    m_q1, sd_q1, _ = _mean_sd_se([q.hill_q1 for q in q_stats])
+    m_q2, sd_q2, _ = _mean_sd_se([q.hill_q2 for q in q_stats])
+    m_bp, sd_bp, _ = _mean_sd_se([q.berger_parker_d for q in q_stats])
+    m_mg, sd_mg, _ = _mean_sd_se([q.margalef_dmg for q in q_stats])
     valid_js = [q.pielou_j for q in q_stats if q.pielou_j is not None]
     mean_j = (sum(valid_js) / len(valid_js)) if valid_js else None
 
@@ -424,7 +472,9 @@ def analyze_batch(
     for g_idx, grp in enumerate(catalog.major_groups):
         valid_pcts = [q.major_rows[g_idx].pct_valid_bottom for q in q_stats]
         biotic_pcts = [q.major_rows[g_idx].pct_biotic_only for q in q_stats]
-        tot_cnt = sum(q.major_rows[g_idx].count for q in q_stats)
+        cnts_q = [q.major_rows[g_idx].count for q in q_stats]
+        tot_cnt = sum(cnts_q)
+        freq_occ = (sum(1 for c in cnts_q if c > 0) * 100.0 / k) if k > 0 else 0.0
         mv, sdv, sev = _mean_sd_se(valid_pcts)
         mb, _, _ = _mean_sd_se(biotic_pcts)
         pooled_v = (
@@ -444,6 +494,7 @@ def analyze_batch(
                 se_valid_pct=sev,
                 mean_biotic_pct=mb,
                 pooled_valid_pct=pooled_v,
+                freq_occ_pct=freq_occ,
             )
         )
 
@@ -475,7 +526,9 @@ def analyze_batch(
         skey = scode.upper()
         valid_pcts = [lkp[skey].pct_valid_bottom if skey in lkp else 0.0 for lkp in sub_lookup_per_q]
         biotic_pcts = [lkp[skey].pct_biotic_only if skey in lkp else 0.0 for lkp in sub_lookup_per_q]
-        tot_cnt = sum(lkp[skey].count if skey in lkp else 0 for lkp in sub_lookup_per_q)
+        cnts_q = [lkp[skey].count if skey in lkp else 0 for lkp in sub_lookup_per_q]
+        tot_cnt = sum(cnts_q)
+        freq_occ = (sum(1 for c in cnts_q if c > 0) * 100.0 / k) if k > 0 else 0.0
         if sdom == EcologicalDomain.BIOTIC:
             pooled_biotic_counts.append(tot_cnt)
         mv, sdv, sev = _mean_sd_se(valid_pcts)
@@ -497,10 +550,12 @@ def analyze_batch(
                 se_valid_pct=sev,
                 mean_biotic_pct=mb,
                 pooled_valid_pct=pooled_v,
+                freq_occ_pct=freq_occ,
             )
         )
 
     p_s, p_h_ln, _, _, p_simp, _, p_j = compute_biodiversity_indices(pooled_biotic_counts)
+    p_q1, p_q2, p_bp, p_mg = compute_extended_biodiversity_indices(pooled_biotic_counts)
 
     # Aggregate shape summaries across batch
     batch_shapes: dict[str, ShapeMetricSummaryRow] = {}
@@ -549,6 +604,18 @@ def analyze_batch(
         pooled_shannon_ln=p_h_ln,
         pooled_simpson_1_minus_d=p_simp,
         pooled_pielou_j=p_j,
+        mean_hill_q1=m_q1,
+        sd_hill_q1=sd_q1,
+        mean_hill_q2=m_q2,
+        sd_hill_q2=sd_q2,
+        mean_berger_parker_d=m_bp,
+        sd_berger_parker_d=sd_bp,
+        mean_margalef_dmg=m_mg,
+        sd_margalef_dmg=sd_mg,
+        pooled_hill_q1=p_q1,
+        pooled_hill_q2=p_q2,
+        pooled_berger_parker_d=p_bp,
+        pooled_margalef_dmg=p_mg,
         major_summaries=major_summaries,
         subcategory_summaries=sub_summaries,
         shape_summaries=shape_summaries,

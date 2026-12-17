@@ -18,13 +18,14 @@ from librequad.core.models import (
 )
 from librequad.core.taxonomy_io import (
     load_taxonomy,
+    parse_flexible_taxonomy_text,
     write_cpce_codefile,
     write_native_taxonomy,
 )
 from librequad.core.templates import create_template_catalog, list_template_ids
 from librequad.i18n import get_language, tr
 from librequad.ui.hotkey_edit import HotkeyCaptureEdit
-from librequad.ui.qt_compat import QtCore, QtWidgets, qenum
+from librequad.ui.qt_compat import QtCore, QtWidgets, exec_qt, qenum
 
 
 class TaxonomyEditorDialog(QtWidgets.QDialog):
@@ -57,6 +58,10 @@ class TaxonomyEditorDialog(QtWidgets.QDialog):
         btn_open = QtWidgets.QPushButton(tr("tax_dlg.import_txt"))
         btn_open.clicked.connect(self._on_open_file)
         top_bar.addWidget(btn_open)
+
+        btn_paste = QtWidgets.QPushButton(tr("tax_dlg.paste_list"))
+        btn_paste.clicked.connect(self._on_paste_list)
+        top_bar.addWidget(btn_paste)
 
         btn_exp_txt = QtWidgets.QPushButton(tr("tax_dlg.export_txt"))
         btn_exp_txt.clicked.connect(self._on_export_txt)
@@ -394,11 +399,52 @@ class TaxonomyEditorDialog(QtWidgets.QDialog):
             self,
             tr("tax_dlg.import_txt"),
             str(Path.home()),
-            "Taxonomy Files (*.txt *.json);;All Files (*)",
+            "Taxonomy & Species Lists (*.txt *.csv *.tsv *.lqcodes.json *.json);;All Files (*)",
         )
         if chosen:
-            cat = load_taxonomy(chosen)
-            self.load_catalog_into_tables(cat)
+            try:
+                cat = load_taxonomy(chosen)
+                self.load_catalog_into_tables(cat)
+            except Exception as exc:
+                self._lbl_error.setText(str(exc))
+
+    def paste_species_text(self, raw_text: str) -> TaxonomyCatalog:
+        """Parse pasted CPCe `.txt`, CSV/TSV, or plain 1-per-line species list and load into editor tables."""
+        cat = parse_flexible_taxonomy_text(raw_text, catalog_name="Pasted Species List")
+        self.load_catalog_into_tables(cat)
+        return cat
+
+    def _on_paste_list(self) -> None:
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(tr("tax_dlg.paste_title"))
+        dlg.resize(560, 400)
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lbl = QtWidgets.QLabel(tr("tax_dlg.paste_hint"))
+        lbl.setWordWrap(True)
+        lay.addWidget(lbl)
+
+        txt_edit = QtWidgets.QPlainTextEdit(dlg)
+        txt_edit.setPlaceholderText('"Gel","Gelidiales","Rho"\nMacrocystis pyrifera (Mac)\nLessonia trabeculata')
+        lay.addWidget(txt_edit, 1)
+
+        btns = QtWidgets.QHBoxLayout()
+        btns.addStretch(1)
+        b_cancel = QtWidgets.QPushButton(tr("tax_dlg.cancel"))
+        b_cancel.clicked.connect(dlg.reject)
+        b_ok = QtWidgets.QPushButton(tr("tax_dlg.paste_apply"))
+        b_ok.setDefault(True)
+        b_ok.clicked.connect(dlg.accept)
+        btns.addWidget(b_cancel)
+        btns.addWidget(b_ok)
+        lay.addLayout(btns)
+
+        if exec_qt(dlg) == int(qenum(QtWidgets.QDialog, "DialogCode", "Accepted")):
+            raw = txt_edit.toPlainText().strip()
+            if raw:
+                try:
+                    self.paste_species_text(raw)
+                except Exception as exc:
+                    self._lbl_error.setText(str(exc))
 
     def _validate_current(self) -> TaxonomyCatalog | None:
         cat = self.build_catalog_from_tables()

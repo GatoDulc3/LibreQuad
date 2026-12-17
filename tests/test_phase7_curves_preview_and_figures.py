@@ -116,11 +116,29 @@ class TestPhase7CurvesAndFigures(unittest.TestCase):
         dlg = StatsPreviewDialog(q1, [q1, q2], cat)
         try:
             self.assertEqual(dlg.batch_stats.quadrat_count, 2)
+            self.assertEqual(dlg._tbl.columnCount(), 8)
+            self.assertTrue(dlg._tbl.isSortingEnabled())
+            self.assertIsNone(dlg._lbl_qaqc)
+            self.assertIn("Hill q1", dlg._lbl_kpi.text())
+            self.assertIn("Margalef", dlg._lbl_kpi.text())
+            tsv = dlg.table_to_tsv()
+            self.assertIn("ULVA", tsv)
+            self.assertIn("\t", tsv)
             # Trigger paintEvent of AccumulationPlotWidget in offscreen mode
             pix = dlg.grab()
             self.assertGreater(pix.width(), 100)
         finally:
             dlg.close()
+
+        # High-TWS quadrat triggers QA/QC critical banner
+        q_high_tws = QuadratAnnotation("c.jpg", 600, 400, points=_pts([("ULVA", 5), ("SHAD", 5)]))
+        dlg_warn = StatsPreviewDialog(q_high_tws, [q_high_tws], cat)
+        try:
+            self.assertIsNotNone(dlg_warn._lbl_qaqc)
+            assert dlg_warn._lbl_qaqc is not None
+            self.assertIn("20%", dlg_warn._lbl_qaqc.text())
+        finally:
+            dlg_warn.close()
 
         win = LibreQuadMainWindow()
         try:

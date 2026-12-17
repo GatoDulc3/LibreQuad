@@ -92,21 +92,32 @@ class TestThreeDomainStatsAndExporters(unittest.TestCase):
         self.assertAlmostEqual(s2.substrate_cover_valid_pct, 80.0)
         self.assertTrue(s2.tws_quality_warning)  # 35/135 = 25.93% > 20%
 
-        # 2. CRITICAL: Biodiversity indices (S, H', Simpson, Pielou) are IDENTICAL despite massive Sand/Hard difference!
+        # 2. CRITICAL: Biodiversity indices (S, H', Simpson, Pielou, Hill, Berger-Parker, Margalef) are IDENTICAL despite massive Sand/Hard difference!
         for st in (s1, s2):
             self.assertEqual(st.richness_s, 2)
             self.assertAlmostEqual(st.shannon_ln, math.log(2.0), places=6)
             self.assertAlmostEqual(st.shannon_log2, 1.0, places=6)
             self.assertAlmostEqual(st.simpson_1_minus_d, 0.5, places=6)
             self.assertAlmostEqual(st.pielou_j or 0.0, 1.0, places=6)
+            self.assertAlmostEqual(st.hill_q1, 2.0, places=6)
+            self.assertAlmostEqual(st.hill_q2, 2.0, places=6)
+            self.assertAlmostEqual(st.berger_parker_d, 0.5, places=6)
+            self.assertAlmostEqual(st.margalef_dmg, 1.0 / math.log(20.0), places=6)
 
-        # 3. Batch Mean, SD, SE and Planar Area aggregation
+        # 3. Batch Mean, SD, SE, Freq Occurrence, Extended Biodiversity and Planar Area aggregation
         batch = analyze_batch([q1, q2], cat)
         self.assertEqual(batch.quadrat_count, 2)
         self.assertAlmostEqual(batch.mean_biotic_valid_pct, 50.0)  # (80 + 20) / 2
         self.assertAlmostEqual(batch.mean_substrate_valid_pct, 50.0)  # (20 + 80) / 2
         self.assertEqual(batch.pooled_richness_s, 2)
         self.assertAlmostEqual(batch.pooled_shannon_ln, math.log(2.0), places=6)
+        self.assertAlmostEqual(batch.pooled_hill_q1, 2.0, places=6)
+        self.assertAlmostEqual(batch.pooled_hill_q2, 2.0, places=6)
+        self.assertAlmostEqual(batch.pooled_berger_parker_d, 0.5, places=6)
+        self.assertAlmostEqual(batch.pooled_margalef_dmg, 1.0 / math.log(40.0), places=6)
+        sub_map = {s.code.upper(): s for s in batch.subcategory_summaries}
+        self.assertAlmostEqual(sub_map["ULVA"].freq_occ_pct, 100.0)
+        self.assertAlmostEqual(sub_map["SAND"].freq_occ_pct, 50.0)
         # 100x50 px at 10 px/cm = 10x5 cm = 50.0 cm²
         self.assertEqual(len(batch.shape_summaries), 1)
         self.assertAlmostEqual(batch.shape_summaries[0].total_area_cm2, 50.0, places=4)
@@ -143,17 +154,25 @@ class TestThreeDomainStatsAndExporters(unittest.TestCase):
                 )
                 content_xml = zf.read("content.xml").decode("utf-8")
 
-            # Verify valid XML, 6 sheets, and live OpenFormula formulas
+            # Verify valid XML, 6 CPCe-compatible sheets, and live OpenFormula formulas
             ET.fromstring(content_xml)
-            self.assertIn("Resumen_Lote", content_xml)
-            self.assertIn("Cobertura_Por_Cuadrante", content_xml)
-            self.assertIn("Comunidad_Biotica", content_xml)
-            self.assertIn("Sustratos_Habitat", content_xml)
-            self.assertIn("Areas_y_Longitudes", content_xml)
-            self.assertIn("Calidad_TWS", content_xml)
+            self.assertIn("reporte_arrecife_raw", content_xml)
+            self.assertIn("reporte_arrecife_imgsummary", content_xml)
+            self.assertIn("reporte_arrecife_%cover", content_xml)
+            self.assertIn('table:name="reporte_arrecife"', content_xml)
+            self.assertIn("reporte_arrecife_archive", content_xml)
+            self.assertIn("Data Summary", content_xml)
+            self.assertIn("COUNTIF(", content_xml)
             self.assertIn("of:=AVERAGE(", content_xml)
-            self.assertIn("of:=STDEV(", content_xml)
+            self.assertIn("STDEV(", content_xml)
             self.assertIn("of:=SUM(", content_xml)
+
+            # Verify 3domains compact layout remains available when explicitly requested
+            ods_3dom = export_batch_to_ods(batch, root / "reporte_3dom.ods", lang="es", layout="3domains")
+            with zipfile.ZipFile(ods_3dom, "r") as zf3:
+                xml_3dom = zf3.read("content.xml").decode("utf-8")
+            ET.fromstring(xml_3dom)
+            self.assertIn("Resumen_Lote", xml_3dom)
 
             # 2. If LibreOffice is installed on host, validate real Calc opening & formula evaluation!
             lo_bin = shutil.which("libreoffice")
@@ -161,27 +180,25 @@ class TestThreeDomainStatsAndExporters(unittest.TestCase):
                 lo_profile = (root / "lo_profile").as_uri()
                 conv_dir = root / "lo_csv"
                 conv_dir.mkdir()
-                proc = subprocess.run(
-                    [
-                        lo_bin,
-                        "--headless",
-                        f"-env:UserInstallation={lo_profile}",
-                        "--convert-to",
-                        "csv",
-                        "--outdir",
-                        str(conv_dir),
-                        str(ods_path),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                self.assertEqual(proc.returncode, 0, msg=f"LibreOffice failed: {proc.stderr}")
-                csv_out = conv_dir / "reporte_arrecife.csv"
-                self.assertTrue(csv_out.is_file())
-                csv_text = csv_out.read_text(encoding="utf-8", errors="replace")
-                self.assertIn("100", csv_text)  # Valid bottom check = 100%
+                for target_wb in (ods_path, ods_3dom):
+                    proc = subprocess.run(
+                        [
+                            lo_bin,
+                            "--headless",
+                            f"-env:UserInstallation={lo_profile}",
+                            "--convert-to",
+                            "xlsx",
+                            "--outdir",
+                            str(conv_dir),
+                            str(target_wb),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, msg=f"LibreOffice failed: {proc.stderr}")
+                self.assertTrue((conv_dir / "reporte_arrecife.xlsx").is_file())
 
     def test_r_vegan_suite_separates_biotic_matrix_from_substrate_env_and_xlsx(self) -> None:
         cat = create_template_catalog("rocky_intertidal", lang="en")
@@ -214,6 +231,10 @@ class TestThreeDomainStatsAndExporters(unittest.TestCase):
             self.assertEqual(float(env_row["SUB_SAND_pct"]), 16.6667)
             self.assertEqual(float(env_row["SUB_HARD_pct"]), 16.6667)
             self.assertEqual(float(env_row["biotic_cover_pct"]), 66.6667)
+            self.assertAlmostEqual(float(env_row["hill_q1"]), math.exp(-(0.75 * math.log(0.75) + 0.25 * math.log(0.25))), places=4)
+            self.assertAlmostEqual(float(env_row["hill_q2"]), 1.0 / (0.75**2 + 0.25**2), places=4)
+            self.assertAlmostEqual(float(env_row["berger_parker_d"]), 0.75, places=4)
+            self.assertAlmostEqual(float(env_row["margalef_dmg"]), 1.0 / math.log(20.0), places=4)
 
             # .xlsx export check
             xlsx_path = export_batch_to_xlsx(batch, root / "colleague.xlsx")

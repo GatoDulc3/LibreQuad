@@ -26,6 +26,7 @@ mkdir -p \
     "$STAGE_DIR/usr/share/mime/packages" \
     "$STAGE_DIR/usr/share/doc/librequad" \
     "$OUT_DIR"
+chmod 0755 "$STAGE_DIR/DEBIAN"
 
 # 1. Copy clean application source tree (excluding __pycache__)
 cp -r "$REPO_ROOT/src/librequad" "$STAGE_DIR/usr/lib/librequad/"
@@ -81,6 +82,9 @@ cp "$REPO_ROOT/README.md" "$STAGE_DIR/usr/share/doc/librequad/README.md"
 if [ -f "$REPO_ROOT/docs/USER_MANUAL.md" ]; then
     cp "$REPO_ROOT/docs/USER_MANUAL.md" "$STAGE_DIR/usr/share/doc/librequad/USER_MANUAL.md"
 fi
+if [ -f "$REPO_ROOT/docs/SPREADSHEET_GUIDE.md" ]; then
+    cp "$REPO_ROOT/docs/SPREADSHEET_GUIDE.md" "$STAGE_DIR/usr/share/doc/librequad/SPREADSHEET_GUIDE.md"
+fi
 
 INSTALLED_KB="$(du -sk "$STAGE_DIR/usr" | awk '{print $1}')"
 
@@ -93,7 +97,7 @@ Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_KB}
 Depends: python3 (>= 3.11), python3-numpy, python3-pil, python3-pyside6.qtwidgets | python3-pyqt6 | python3-pyqt5
-Recommends: python3-odf, python3-sklearn, libreoffice-calc
+Recommends: python3-sklearn, libreoffice-calc
 Maintainer: LibreQuad Contributors <opensource@librequad.org>
 Homepage: https://github.com/GatoDulc3/LibreQuad
 Description: Free/Libre benthic photoquadrat ecological analysis software

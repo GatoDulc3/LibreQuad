@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from librequad import __version__
-from librequad.core.cpc_io import write_cpc_file
+from librequad.core.cpc_io import export_cpc_bundle, write_cpc_file
 from librequad.core.exporters.figure_exporter import export_annotated_figure
 from librequad.core.exporters.ods_exporter import (
     export_batch_to_ods,
@@ -52,7 +53,7 @@ from librequad.core.sampling import (
     save_point_matrix,
 )
 from librequad.core.stats import BatchStats, analyze_batch
-from librequad.core.taxonomy_io import load_taxonomy
+from librequad.core.taxonomy_io import load_taxonomy, write_cpce_codefile
 from librequad.core.templates import create_template_catalog
 from librequad.i18n import get_i18n, get_language, set_language, tr
 from librequad.plugins import load_ai_assistant_plugin
@@ -595,6 +596,9 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_export_cpc.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
         self._act_export_cpc.triggered.connect(self.prompt_export_cpc)
 
+        self._act_export_cpc_batch = QAction("", self)
+        self._act_export_cpc_batch.triggered.connect(self.prompt_export_cpc_batch)
+
         self._act_export_ods = QAction("", self)
         self._act_export_ods.setShortcut(QtGui.QKeySequence("Ctrl+E"))
         self._act_export_ods.triggered.connect(lambda: self.prompt_export_ods(launch_calc=False))
@@ -635,6 +639,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_auto_save_batch.toggled.connect(self.set_auto_save_batch)
         self._menu_file.addAction(self._act_auto_save_batch)
         self._menu_file.addAction(self._act_export_cpc)
+        self._menu_file.addAction(self._act_export_cpc_batch)
         self._menu_file.addSeparator()
         self._menu_file.addAction(self._act_export_ods)
         self._menu_file.addAction(self._act_export_ods_open)
@@ -812,6 +817,28 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._menu_lang.addAction(self._act_lang_es)
         self._menu_lang.addAction(self._act_lang_en)
 
+        # 5. Help Menu
+        self._menu_help = menubar.addMenu("")
+        self._act_shortcuts = QAction("", self)
+        self._act_shortcuts.setShortcut(QtGui.QKeySequence("F1"))
+        self._act_shortcuts.triggered.connect(self.open_shortcuts_dialog)
+
+        self._act_spreadsheet_guide = QAction("", self)
+        self._act_spreadsheet_guide.triggered.connect(lambda: self._open_doc_file("SPREADSHEET_GUIDE.md"))
+
+        self._act_user_manual = QAction("", self)
+        self._act_user_manual.triggered.connect(lambda: self._open_doc_file("USER_MANUAL.md"))
+
+        self._act_about = QAction("", self)
+        self._act_about.triggered.connect(self.open_about_dialog)
+
+        self._menu_help.addAction(self._act_shortcuts)
+        self._menu_help.addSeparator()
+        self._menu_help.addAction(self._act_spreadsheet_guide)
+        self._menu_help.addAction(self._act_user_manual)
+        self._menu_help.addSeparator()
+        self._menu_help.addAction(self._act_about)
+
         # Organized Zero-Overflow Top Toolbar
         tb = self.addToolBar("MainToolbar")
         self._main_toolbar = tb
@@ -842,6 +869,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
         self._export_menu = QtWidgets.QMenu(self)
         self._export_menu.addAction(self._tb_export_cpc)
+        self._export_menu.addAction(self._act_export_cpc_batch)
         self._export_menu.addAction(self._tb_export_ods)
         self._export_menu.addAction(self._act_export_xlsx)
         self._export_menu.addAction(self._tb_export_r)
@@ -1034,6 +1062,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_demo.setText(tr("menu.load_demo"))
         self._act_save_native.setText(tr("menu.save_native"))
         self._act_export_cpc.setText(tr("menu.export_cpc"))
+        self._act_export_cpc_batch.setText(tr("menu.export_cpc_batch"))
         self._act_export_ods.setText(tr("menu.export_ods"))
         self._act_export_ods_open.setText(tr("menu.export_ods_open"))
         self._act_export_r.setText(tr("menu.export_r_vegan"))
@@ -1079,6 +1108,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._act_theme_toggle.setText(tr("menu.theme_toggle"))
         self._act_reset_layout.setText(tr("menu.reset_layout"))
         self._menu_lang.setTitle(tr("menu.language"))
+        self._menu_help.setTitle(tr("menu.help"))
+        self._act_shortcuts.setText(tr("menu.help_shortcuts"))
+        self._act_spreadsheet_guide.setText(tr("menu.help_spreadsheet_guide"))
+        self._act_user_manual.setText(tr("menu.help_user_manual"))
+        self._act_about.setText(tr("menu.help_about"))
 
         self._act_lang_es.setChecked(lang == "es")
         self._act_lang_en.setChecked(lang == "en")
@@ -1735,13 +1769,55 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         if self._annotation is None:
             raise ValueError("No active quadrat annotation to export.")
         out = Path(path).resolve()
-        write_cpc_file(self._annotation, out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+
+        # Ensure a valid companion CPCe .txt codefile exists so CPCe 4.1 on Windows opens it seamlessly
+        code_ref = self._annotation.code_file_path.strip()
+        code_override: str | None = None
+        if not code_ref or code_ref.lower().endswith(".json") or not Path(code_ref).is_file():
+            slug = re.sub(r"[^A-Za-z0-9_\-]+", "_", self._taxonomy.name.strip()).strip("_") or "cpce_codes"
+            companion_txt = out.parent / f"{slug}.txt"
+            if not companion_txt.is_file():
+                write_cpce_codefile(self._taxonomy, companion_txt, encoding="cp1252", line_ending="\r\n")
+            code_override = str(companion_txt)
+            self._annotation.code_file_path = str(companion_txt)
+
+        write_cpc_file(
+            self._annotation,
+            out,
+            encoding="cp1252",
+            include_extended_shapes=True,
+            line_ending="\r\n",
+            code_file_override=code_override,
+        )
         self._is_demo = False
         self._mark_dirty(False)
         self._record_recent_path(out)
         self._refresh_batch_list_badges()
         self._lbl_status_main.setText(tr("status.saved", path=out.name))
         return out
+
+    def export_cpc_batch_to(
+        self,
+        folder: str | Path,
+        *,
+        codefile_name: str | None = None,
+    ) -> tuple[Path, list[Path]]:
+        """Export all batch quadrats (or active quadrat) as strict CPCe 4.1 `.cpc` files + `.txt` codefile."""
+        anns = self.collect_batch_annotations()
+        if not anns:
+            raise ValueError("No quadrat annotations available to export as CPCe batch.")
+        txt_path, cpc_paths = export_cpc_bundle(
+            anns,
+            self._taxonomy,
+            folder,
+            codefile_name=codefile_name,
+            strict_cpce=True,
+        )
+        self._lbl_status_main.setText(
+            tr("status.cpc_batch_saved", count=len(cpc_paths), txt=txt_path.name)
+        )
+        return txt_path, cpc_paths
 
     def collect_batch_annotations_with_paths(self) -> tuple[list[QuadratAnnotation], list[str]]:
         """Collect `(annotations, source_paths)` across the open batch folder or active quadrat."""
@@ -1820,8 +1896,22 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         batch_mode: bool = True,
         launch_calc: bool = False,
     ) -> Path:
-        batch = self.compute_current_batch_stats(batch_mode=batch_mode)
-        out = export_batch_to_ods(batch, path, lang=get_language())
+        anns = (
+            self.collect_batch_annotations()
+            if batch_mode
+            else ([self._annotation] if self._annotation is not None else [])
+        )
+        if not anns:
+            raise ValueError("No quadrat annotations available for statistical export.")
+        batch = analyze_batch(anns, self._taxonomy)
+        out = export_batch_to_ods(
+            batch,
+            path,
+            lang=get_language(),
+            annotations=anns,
+            catalog=self._taxonomy,
+            dataset_name=Path(path).stem,
+        )
         self._lbl_status_main.setText(tr("status.saved", path=out.name))
         if launch_calc:
             open_in_libreoffice_calc(out)
@@ -1840,47 +1930,150 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         return files
 
     def export_xlsx_to(self, path: str | Path, *, batch_mode: bool = True) -> Path:
-        batch = self.compute_current_batch_stats(batch_mode=batch_mode)
-        out = export_batch_to_xlsx(batch, path)
+        anns = (
+            self.collect_batch_annotations()
+            if batch_mode
+            else ([self._annotation] if self._annotation is not None else [])
+        )
+        if not anns:
+            raise ValueError("No quadrat annotations available for statistical export.")
+        batch = analyze_batch(anns, self._taxonomy)
+        out = export_batch_to_xlsx(
+            batch,
+            path,
+            annotations=anns,
+            catalog=self._taxonomy,
+            dataset_name=Path(path).stem,
+        )
         self._lbl_status_main.setText(tr("status.saved", path=out.name))
         return out
 
+    def _default_export_dir_and_stem(self) -> tuple[Path, str]:
+        """Return `(target_dir, default_stem)` based on the active batch folder or loaded file."""
+        if self._folder_paths:
+            base_dir = self._folder_paths[0].parent
+            if base_dir.is_dir():
+                return base_dir, (base_dir.name or "reporte_librequad")
+        if self._current_save_path is not None and self._current_save_path.parent.is_dir():
+            stem = self._current_save_path.name
+            for suf in (".lquad.json", ".cpc", ".json"):
+                if stem.lower().endswith(suf):
+                    stem = stem[: -len(suf)]
+                    break
+            return self._current_save_path.parent, (stem or "reporte_librequad")
+        if self._annotation is not None and self._annotation.image_path:
+            img_p = Path(self._annotation.image_path)
+            if img_p.parent.is_dir():
+                return img_p.parent, (img_p.stem or "reporte_librequad")
+        return Path.home(), "reporte_librequad"
+
+    def _confirm_export_if_unassigned(self) -> bool:
+        """Warn gently (non-blocking) if batch quadrats still contain unassigned points."""
+        anns = self.collect_batch_annotations()
+        unassigned_pts = 0
+        affected_quads = 0
+        for ann in anns:
+            u = sum(1 for pt in ann.points if not pt.code.strip())
+            if u > 0:
+                unassigned_pts += u
+                affected_quads += 1
+        if unassigned_pts <= 0:
+            return True
+        ans = QtWidgets.QMessageBox.question(
+            self,
+            tr("dialog.unassigned_export_title"),
+            tr("dialog.unassigned_export_body", points=unassigned_pts, quadrats=affected_quads),
+            qenum(QtWidgets.QMessageBox, "StandardButton", "Yes")
+            | qenum(QtWidgets.QMessageBox, "StandardButton", "No"),
+            qenum(QtWidgets.QMessageBox, "StandardButton", "Yes"),
+        )
+        return ans == qenum(QtWidgets.QMessageBox, "StandardButton", "Yes")
+
+    def _notify_export_success(self, saved_path: Path) -> None:
+        """Show a concise export confirmation dialog with a one-click 'Open Folder' button."""
+        target_dir = saved_path if saved_path.is_dir() else saved_path.parent
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(qenum(QtWidgets.QMessageBox, "Icon", "Information"))
+        box.setWindowTitle(tr("dialog.export_done_title"))
+        box.setText(tr("dialog.export_done_body", path=str(saved_path)))
+        btn_open = box.addButton(tr("dialog.open_folder_btn"), qenum(QtWidgets.QMessageBox, "ButtonRole", "ActionRole"))
+        box.addButton(qenum(QtWidgets.QMessageBox, "StandardButton", "Ok"))
+        exec_qt(box)
+        if box.clickedButton() == btn_open:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(target_dir)))
+
+    def _open_doc_file(self, filename: str) -> None:
+        repo_docs = Path(__file__).resolve().parents[3] / "docs" / filename
+        sys_docs = Path("/usr/share/doc/librequad") / filename
+        for cand in (repo_docs, sys_docs):
+            if cand.is_file():
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(cand)))
+                return
+        QtWidgets.QMessageBox.information(
+            self,
+            tr("menu.help"),
+            tr("dialog.doc_not_found", filename=filename),
+        )
+
+    def open_shortcuts_dialog(self) -> None:
+        QtWidgets.QMessageBox.information(
+            self,
+            tr("dialog.shortcuts_title"),
+            tr("dialog.shortcuts_body"),
+        )
+
+    def open_about_dialog(self) -> None:
+        from librequad import __version__
+
+        QtWidgets.QMessageBox.about(
+            self,
+            tr("dialog.about_title"),
+            tr("dialog.about_body", version=__version__),
+        )
+
     def prompt_export_ods(self, *, launch_calc: bool = False) -> None:
-        if self._annotation is None:
+        if self._annotation is None or not self._confirm_export_if_unassigned():
             return
+        base_dir, stem = self._default_export_dir_and_stem()
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
             tr("dialog.export_ods_title"),
-            str(Path.home() / "reporte_librequad.ods"),
+            str(base_dir / f"{stem}.ods"),
             "LibreOffice Calc Spreadsheet (*.ods)",
         )
         if chosen:
             target = chosen if chosen.lower().endswith(".ods") else f"{chosen}.ods"
-            self.export_calc_ods_to(target, batch_mode=True, launch_calc=launch_calc)
+            out = self.export_calc_ods_to(target, batch_mode=True, launch_calc=launch_calc)
+            if not launch_calc:
+                self._notify_export_success(out)
 
     def prompt_export_r_suite(self) -> None:
-        if self._annotation is None:
+        if self._annotation is None or not self._confirm_export_if_unassigned():
             return
+        base_dir, _ = self._default_export_dir_and_stem()
         chosen = QtWidgets.QFileDialog.getExistingDirectory(
             self,
             tr("dialog.export_r_title"),
-            str(Path.home()),
+            str(base_dir),
         )
         if chosen:
             self.export_r_suite_to(chosen, batch_mode=True)
+            self._notify_export_success(Path(chosen))
 
     def prompt_export_xlsx(self) -> None:
-        if self._annotation is None:
+        if self._annotation is None or not self._confirm_export_if_unassigned():
             return
+        base_dir, stem = self._default_export_dir_and_stem()
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
             tr("dialog.export_xlsx_title"),
-            str(Path.home() / "reporte_librequad.xlsx"),
+            str(base_dir / f"{stem}.xlsx"),
             "OpenXML Spreadsheet (*.xlsx)",
         )
         if chosen:
             target = chosen if chosen.lower().endswith(".xlsx") else f"{chosen}.xlsx"
-            self.export_xlsx_to(target, batch_mode=True)
+            out = self.export_xlsx_to(target, batch_mode=True)
+            self._notify_export_success(out)
 
     def export_figure_to(
         self,
@@ -1909,15 +2102,17 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
     def prompt_export_figure(self) -> None:
         if self._annotation is None:
             return
+        base_dir, _ = self._default_export_dir_and_stem()
         stem = Path(self._annotation.image_path).stem or "quadrat"
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
             tr("dialog.export_figure_title"),
-            str(Path.home() / f"{stem}_lamina.png"),
+            str(base_dir / f"{stem}_lamina.png"),
             "Publication Figures (*.png *.tif *.tiff *.pdf)",
         )
         if chosen:
-            self.export_figure_to(chosen)
+            out = self.export_figure_to(chosen)
+            self._notify_export_success(out)
 
     def open_stats_preview_dialog(self) -> None:
         if self._annotation is None:
@@ -1925,6 +2120,7 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         batch_anns = self.collect_batch_annotations()
         dlg = StatsPreviewDialog(self._annotation, batch_anns, self._taxonomy, self)
         dlg.exportOdsRequested.connect(lambda: self.prompt_export_ods(launch_calc=True))
+        dlg.exportXlsxRequested.connect(self.prompt_export_xlsx)
         dlg.exportRRequested.connect(self.prompt_export_r_suite)
         dlg.exportFigureRequested.connect(self.prompt_export_figure)
         dlg.multivariateRequested.connect(self.open_multivariate_dialog)
@@ -2137,7 +2333,19 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             "CPCe 4.1 Annotation (*.cpc)",
         )
         if chosen:
-            self.export_cpc_to(chosen)
+            target = chosen if chosen.lower().endswith(".cpc") else f"{chosen}.cpc"
+            self.export_cpc_to(target)
+
+    def prompt_export_cpc_batch(self) -> None:
+        if self._annotation is None:
+            return
+        chosen = QtWidgets.QFileDialog.getExistingDirectory(
+            self,
+            tr("dialog.export_cpc_batch_title"),
+            str(Path.home()),
+        )
+        if chosen:
+            self.export_cpc_batch_to(chosen)
 
     def prompt_save_fixed_matrix(self) -> None:
         if self._annotation is None or not self._annotation.points:
@@ -2175,13 +2383,37 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             self,
             tr("menu.load_taxonomy"),
             str(Path.home()),
-            "CPCe & LibreQuad Codes (*.txt *.json);;All Files (*)",
+            "CPCe & Species Lists (*.txt *.csv *.tsv *.lqcodes.json *.json);;All Files (*)",
         )
         if chosen:
-            cat = load_taxonomy(chosen)
-            if self._annotation is not None:
-                self._annotation.code_file_path = chosen
-            self.set_taxonomy_catalog(cat)
+            self.load_taxonomy_path(chosen)
+
+    @staticmethod
+    def _is_taxonomy_file(file_path: Path) -> bool:
+        low = file_path.name.lower()
+        if low.endswith(".lqcodes.json"):
+            return True
+        if low.endswith(".lquad.json") or low.endswith(".lqmatrix.json") or low.endswith(".lqproj"):
+            return False
+        return file_path.suffix.lower() in _SUPPORTED_TAXONOMY_EXTS
+
+    def load_taxonomy_path(self, path: str | Path) -> TaxonomyCatalog:
+        """Load a `.txt` / `.lqcodes.json` species list or CPCe codefile and apply it to the active project."""
+        tf = Path(path).resolve()
+        cat = load_taxonomy(tf)
+        if self._annotation is not None and tf.suffix.lower() == ".txt":
+            self._annotation.code_file_path = str(tf)
+        self.set_taxonomy_catalog(cat)
+        self._record_recent_path(tf)
+        self._lbl_status_main.setText(
+            tr(
+                "status.taxonomy_loaded",
+                name=tf.name,
+                subs=len(cat.subcategories),
+                majors=len(cat.major_groups),
+            )
+        )
+        return cat
 
     def load_demo_quadrat(self) -> None:
         if not self._maybe_persist_dirty_before_switch():
@@ -2199,6 +2431,10 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
 
     def load_path(self, path: str | Path) -> None:
         file_path = Path(path).resolve()
+        if self._is_taxonomy_file(file_path):
+            self.load_taxonomy_path(file_path)
+            return
+
         suffix = file_path.suffix.lower()
         self._is_demo = False
         self._record_recent_path(file_path)
@@ -2209,8 +2445,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             if ann.code_file_path and Path(ann.code_file_path).is_file():
                 try:
                     self.set_taxonomy_catalog(load_taxonomy(ann.code_file_path))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.statusBar().showMessage(
+                        f"Codefile '{Path(ann.code_file_path).name}' could not be loaded: {exc}",
+                        6000,
+                    )
 
             img_candidate = Path(ann.image_path)
             if img_candidate.is_file():
@@ -2282,19 +2521,35 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
         self._record_recent_path(folder_path)
 
         raw_children: list[Path] = []
+        tax_candidates: list[Path] = []
         image_stems: set[str] = set()
         for child in sorted(folder_path.iterdir(), key=lambda p: p.name.lower()):
             if not child.is_file():
                 continue
             low_name = child.name.lower()
-            if low_name.endswith(".lqcodes.json") or low_name.endswith(".lqmatrix.json") or low_name.endswith(".lqproj"):
+            if low_name.endswith(".lqcodes.json"):
+                tax_candidates.insert(0, child)
+                continue
+            if low_name.endswith(".lqmatrix.json") or low_name.endswith(".lqproj"):
                 continue
             ext = child.suffix.lower()
+            if ext in _SUPPORTED_TAXONOMY_EXTS:
+                tax_candidates.append(child)
+                continue
             if ext in _SUPPORTED_IMAGE_EXTS:
                 image_stems.add(child.stem.lower())
                 raw_children.append(child)
             elif ext in _SUPPORTED_ANNOTATION_EXTS:
                 raw_children.append(child)
+
+        for tc in tax_candidates:
+            try:
+                cat = load_taxonomy(tc)
+                if cat.subcategories:
+                    self.set_taxonomy_catalog(cat)
+                    break
+            except Exception:
+                continue
 
         # Deduplicate sidecar .lquad.json / .cpc when the primary photo exists in the same folder
         entries: list[Path] = []
@@ -2322,10 +2577,11 @@ class LibreQuadMainWindow(QtWidgets.QMainWindow):
             tr("dialog.open_filter"),
         )
         if chosen:
-            self._folder_paths.clear()
-            self._active_batch_row = -1
-            self._file_list.clear()
-            self._file_list.setVisible(False)
+            if not self._is_taxonomy_file(Path(chosen)):
+                self._folder_paths.clear()
+                self._active_batch_row = -1
+                self._file_list.clear()
+                self._file_list.setVisible(False)
             self.load_path(chosen)
 
     def prompt_open_folder(self) -> None:

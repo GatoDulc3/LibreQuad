@@ -171,10 +171,24 @@ class AccumulationPlotWidget(QtWidgets.QWidget):
         painter.end()
 
 
+class _NumericTableItem(QtWidgets.QTableWidgetItem):
+    """Table item that sorts numerically by `sort_value` when provided."""
+
+    def __init__(self, text: str, sort_value: float | None = None) -> None:
+        super().__init__(text)
+        self._sort_value = sort_value
+
+    def __lt__(self, other: QtWidgets.QTableWidgetItem) -> bool:
+        if isinstance(other, _NumericTableItem) and self._sort_value is not None and other._sort_value is not None:
+            return self._sort_value < other._sort_value
+        return super().__lt__(other)
+
+
 class StatsPreviewDialog(QtWidgets.QDialog):
     """Modal/non-modal live 3-Domain summary table and species stabilization curve dialog."""
 
     exportOdsRequested = Signal()
+    exportXlsxRequested = Signal()
     exportRRequested = Signal()
     exportFigureRequested = Signal()
     multivariateRequested = Signal()
@@ -210,38 +224,78 @@ class StatsPreviewDialog(QtWidgets.QDialog):
         es = get_language() == "es"
         root = QtWidgets.QVBoxLayout(self)
 
-        # Headline KPI banner
+        # Headline KPI banner (3-Domain cover + full biotic biodiversity suite)
         bs = self._batch_stats
         j_str = f"{bs.pooled_pielou_j:.3f}" if bs.pooled_pielou_j is not None else "N/A"
         kpi_text = (
             f"Cuadrantes: {bs.quadrat_count}   |   "
             f"Biota Media: {bs.mean_biotic_valid_pct:.1f}%   |   "
             f"Sustrato Libre: {bs.mean_substrate_valid_pct:.1f}%   |   "
-            f"TWS: {bs.mean_tws_total_pct:.1f}%   |   "
-            f"S (Biota) = {bs.pooled_richness_s}   |   "
+            f"TWS: {bs.mean_tws_total_pct:.1f}%\n"
+            f"S = {bs.pooled_richness_s}   |   "
             f"H'(ln) = {bs.pooled_shannon_ln:.3f}   |   "
             f"1-D = {bs.pooled_simpson_1_minus_d:.3f}   |   "
-            f"J' = {j_str}"
+            f"J' = {j_str}   |   "
+            f"Hill q1 = {bs.pooled_hill_q1:.2f}   |   "
+            f"Hill q2 = {bs.pooled_hill_q2:.2f}   |   "
+            f"Berger-Parker d = {bs.pooled_berger_parker_d:.3f}   |   "
+            f"Margalef D_Mg = {bs.pooled_margalef_dmg:.3f}"
             if es
             else f"Quadrats: {bs.quadrat_count}   |   "
             f"Mean Biota: {bs.mean_biotic_valid_pct:.1f}%   |   "
             f"Free Substrate: {bs.mean_substrate_valid_pct:.1f}%   |   "
-            f"TWS: {bs.mean_tws_total_pct:.1f}%   |   "
-            f"S (Biotic) = {bs.pooled_richness_s}   |   "
+            f"TWS: {bs.mean_tws_total_pct:.1f}%\n"
+            f"S = {bs.pooled_richness_s}   |   "
             f"H'(ln) = {bs.pooled_shannon_ln:.3f}   |   "
             f"1-D = {bs.pooled_simpson_1_minus_d:.3f}   |   "
-            f"J' = {j_str}"
+            f"J' = {j_str}   |   "
+            f"Hill q1 = {bs.pooled_hill_q1:.2f}   |   "
+            f"Hill q2 = {bs.pooled_hill_q2:.2f}   |   "
+            f"Berger-Parker d = {bs.pooled_berger_parker_d:.3f}   |   "
+            f"Margalef D_Mg = {bs.pooled_margalef_dmg:.3f}"
         )
-        lbl_kpi = QtWidgets.QLabel(kpi_text)
-        lbl_kpi.setStyleSheet(
+        self._lbl_kpi = QtWidgets.QLabel(kpi_text)
+        self._lbl_kpi.setWordWrap(True)
+        self._lbl_kpi.setStyleSheet(
             "background-color: #1D3557; color: #FFFFFF; font-weight: bold; padding: 8px; border-radius: 4px;"
         )
-        root.addWidget(lbl_kpi)
+        root.addWidget(self._lbl_kpi)
+
+        # Optional QA/QC TWS warning banner (>10% yellow, >20% red)
+        tws_crit = [q for q in bs.quadrat_stats if q.excluded_tws_total_pct > 20.0]
+        tws_warn = [q for q in bs.quadrat_stats if 10.0 < q.excluded_tws_total_pct <= 20.0]
+        self._lbl_qaqc: QtWidgets.QLabel | None = None
+        if tws_crit or tws_warn:
+            flagged = tws_crit if tws_crit else tws_warn
+            names_str = ", ".join(f"{q.quadrat_id} ({q.excluded_tws_total_pct:.1f}%)" for q in flagged[:5])
+            if len(flagged) > 5:
+                names_str += f" (+{len(flagged) - 5})"
+            if tws_crit:
+                q_msg = (
+                    f"QA/QC Crítico — TWS > 20% en {len(tws_crit)} cuadrante(s): {names_str}"
+                    if es
+                    else f"QA/QC Critical — TWS > 20% in {len(tws_crit)} quadrat(s): {names_str}"
+                )
+                q_style = "background-color: #F8D7DA; color: #721C24; font-weight: bold; padding: 6px 8px; border-radius: 4px;"
+            else:
+                q_msg = (
+                    f"QA/QC Aviso — TWS entre 10% y 20% en {len(tws_warn)} cuadrante(s): {names_str}"
+                    if es
+                    else f"QA/QC Warning — TWS between 10% and 20% in {len(tws_warn)} quadrat(s): {names_str}"
+                )
+                q_style = "background-color: #FFF3CD; color: #856404; font-weight: bold; padding: 6px 8px; border-radius: 4px;"
+            self._lbl_qaqc = QtWidgets.QLabel(q_msg)
+            self._lbl_qaqc.setWordWrap(True)
+            self._lbl_qaqc.setStyleSheet(q_style)
+            root.addWidget(self._lbl_qaqc)
 
         tabs = QtWidgets.QTabWidget()
 
-        # Tab 1: 3-Domain Summary Table
-        tbl = QtWidgets.QTableWidget(0, 7)
+        # Tab 1: 3-Domain Summary Table (read-only, sortable, with Freq. Occ. %)
+        tbl = QtWidgets.QTableWidget(0, 8)
+        self._tbl = tbl
+        tbl.setEditTriggers(qenum(QtWidgets.QAbstractItemView, "EditTrigger", "NoEditTriggers"))
+        tbl.setAlternatingRowColors(True)
         tbl.setHorizontalHeaderLabels(
             [
                 "Código" if es else "Code",
@@ -250,6 +304,7 @@ class StatsPreviewDialog(QtWidgets.QDialog):
                 "Puntos" if es else "Points",
                 "Media % Fondo" if es else "Mean % Bottom",
                 "DE (SD)",
+                "Frec. Ocurrencia %" if es else "Freq. Occ. %",
                 "Media % Biótico" if es else "Mean % Biotic",
             ]
         )
@@ -271,17 +326,28 @@ class StatsPreviewDialog(QtWidgets.QDialog):
                 if row_s.domain == EcologicalDomain.SUBSTRATE
                 else "TWS"
             )
-            vals = [
-                row_s.code,
-                row_s.name,
-                dom_txt,
-                str(row_s.total_count),
-                f"{row_s.mean_valid_pct:.2f}%" if row_s.domain != EcologicalDomain.EXCLUDED else "—",
-                f"{row_s.sd_valid_pct:.2f}" if row_s.domain != EcologicalDomain.EXCLUDED else "—",
-                f"{row_s.mean_biotic_pct:.2f}%" if row_s.domain == EcologicalDomain.BIOTIC else "—",
+            items = [
+                _NumericTableItem(row_s.code),
+                _NumericTableItem(row_s.name),
+                _NumericTableItem(dom_txt),
+                _NumericTableItem(str(row_s.total_count), float(row_s.total_count)),
+                _NumericTableItem(
+                    f"{row_s.mean_valid_pct:.2f}%" if row_s.domain != EcologicalDomain.EXCLUDED else "—",
+                    row_s.mean_valid_pct if row_s.domain != EcologicalDomain.EXCLUDED else -1.0,
+                ),
+                _NumericTableItem(
+                    f"{row_s.sd_valid_pct:.2f}" if row_s.domain != EcologicalDomain.EXCLUDED else "—",
+                    row_s.sd_valid_pct if row_s.domain != EcologicalDomain.EXCLUDED else -1.0,
+                ),
+                _NumericTableItem(f"{row_s.freq_occ_pct:.1f}%", row_s.freq_occ_pct),
+                _NumericTableItem(
+                    f"{row_s.mean_biotic_pct:.2f}%" if row_s.domain == EcologicalDomain.BIOTIC else "—",
+                    row_s.mean_biotic_pct if row_s.domain == EcologicalDomain.BIOTIC else -1.0,
+                ),
             ]
-            for c_idx, v in enumerate(vals):
-                tbl.setItem(r, c_idx, QtWidgets.QTableWidgetItem(v))
+            for c_idx, item in enumerate(items):
+                tbl.setItem(r, c_idx, item)
+        tbl.setSortingEnabled(True)
 
         tabs.addTab(tbl, "Tabla de 3 Dominios" if es else "3-Domain Summary Table")
 
@@ -322,25 +388,51 @@ class StatsPreviewDialog(QtWidgets.QDialog):
 
         # Quick action buttons
         btns = QtWidgets.QHBoxLayout()
-        b_ods = QtWidgets.QPushButton("Exportar LibreOffice Calc (.ods)" if es else "Export LibreOffice Calc (.ods)")
+        b_ods = QtWidgets.QPushButton("Exportar Calc (.ods)" if es else "Export Calc (.ods)")
         b_ods.clicked.connect(self.exportOdsRequested.emit)
-        b_r = QtWidgets.QPushButton("Exportar Matrices R (vegan)" if es else "Export R Matrices (vegan)")
+        b_xlsx = QtWidgets.QPushButton("Exportar Excel (.xlsx)" if es else "Export Excel (.xlsx)")
+        b_xlsx.clicked.connect(self.exportXlsxRequested.emit)
+        b_r = QtWidgets.QPushButton("Matrices R (vegan)" if es else "R Matrices (vegan)")
         b_r.clicked.connect(self.exportRRequested.emit)
-        b_fig = QtWidgets.QPushButton("Exportar Lámina PNG/TIFF/PDF" if es else "Export Figure PNG/TIFF/PDF")
+        b_fig = QtWidgets.QPushButton("Lámina PNG/TIFF/PDF" if es else "Figure PNG/TIFF/PDF")
         b_fig.clicked.connect(self.exportFigureRequested.emit)
         b_mv = QtWidgets.QPushButton(tr("stats.open_multivariate"))
         b_mv.clicked.connect(self._on_multivariate_clicked)
+        b_copy = QtWidgets.QPushButton("Copiar TSV" if es else "Copy TSV")
+        b_copy.clicked.connect(self.copy_table_to_clipboard)
         b_close = QtWidgets.QPushButton("Cerrar" if es else "Close")
         b_close.setDefault(True)
         b_close.clicked.connect(self.accept)
 
         btns.addWidget(b_ods)
+        btns.addWidget(b_xlsx)
         btns.addWidget(b_r)
         btns.addWidget(b_fig)
         btns.addWidget(b_mv)
+        btns.addWidget(b_copy)
         btns.addStretch(1)
         btns.addWidget(b_close)
         root.addLayout(btns)
+
+    def table_to_tsv(self) -> str:
+        """Serialize the 3-Domain summary table to tab-separated text for clipboard/R/reports."""
+        headers = [
+            self._tbl.horizontalHeaderItem(c).text() if self._tbl.horizontalHeaderItem(c) else ""
+            for c in range(self._tbl.columnCount())
+        ]
+        lines = ["\t".join(headers)]
+        for r in range(self._tbl.rowCount()):
+            row_vals = [
+                self._tbl.item(r, c).text() if self._tbl.item(r, c) else ""
+                for c in range(self._tbl.columnCount())
+            ]
+            lines.append("\t".join(row_vals))
+        return "\n".join(lines)
+
+    def copy_table_to_clipboard(self) -> None:
+        cb = QtWidgets.QApplication.clipboard()
+        if cb is not None:
+            cb.setText(self.table_to_tsv())
 
     def _on_multivariate_clicked(self) -> None:
         self.accept()
